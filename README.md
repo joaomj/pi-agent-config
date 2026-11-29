@@ -19,9 +19,9 @@ My rules, prompt templates, skills, and extensions for the
 - **No editor hangs.** [`git-no-editor`](extensions/git-no-editor.ts) sets
   `GIT_EDITOR=true`, so `git commit` or `git rebase` never waits for an editor
   the agent cannot use.
-- **Ticket to merge with four decisions.** `/skill:ticket <ticket>` carries a
-  ticket from any tracker, a file, or pasted text through contract, code, PR, CI and review, sign-off, and merge. You
-  decide at four gates; between them the agent decides what it can undo and
+- **Ticket to PR with two decisions.** `/skill:ticket <ticket>` carries a
+  ticket from any tracker, a file, or pasted text through contract, code, and
+  an open PR. CI, review, and merge stay with you. You decide at two gates; between them the agent decides what it can undo and
   logs why. The `ticket-harness` extension keeps the agent working until the
   contract's done check passes, and a fresh `reviewer` subagent checks the
   diff before the PR. See [The pstack workflow](docs/pstack.md).

@@ -16,7 +16,7 @@
  * permission gate. Otherwise the agent is told to run it with `bash`.
  *
  * The contract lives in the tool result details, so a resumed session gets it
- * back, and it ends when the worktree is removed after the merge.
+ * back, and it ends when the worktree is removed after the PR opens.
  */
 
 import { existsSync } from "node:fs";
@@ -107,7 +107,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("agent_before_settle", async (event, ctx) => {
-    // A removed worktree means the ticket merged or was dropped.
+    // A removed worktree means the PR is open or the ticket was dropped.
     if (!contract || !existsSync(contract.worktree) || continuations >= MAX_CONTINUATIONS) return;
     const { worktree, done, key } = contract;
     const failures: string[] = [];

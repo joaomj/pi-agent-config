@@ -7,8 +7,6 @@ pstack/skills/poteto-mode/worker.md skills/pstack/ticket/SKILL.md
 pstack/skills/poteto-mode/playbooks/bug-fix.md skills/pstack/ticket/playbooks/bug-fix.md
 pstack/skills/poteto-mode/playbooks/feature.md skills/pstack/ticket/playbooks/feature.md
 pstack/skills/poteto-mode/playbooks/opening-a-pr.md skills/pstack/ticket/playbooks/opening-a-pr.md
-pstack/skills/poteto-mode/playbooks/babysit.md skills/pstack/ticket/playbooks/babysit.md
-pstack/skills/poteto-mode/references/bugbot-triage.md skills/pstack/ticket/references/bugbot-triage.md
 pstack/skills/show-me-your-work/SKILL.md skills/pstack/show-me-your-work/SKILL.md
 pstack/skills/show-me-your-work/scripts/log.sh skills/pstack/show-me-your-work/scripts/log.sh
 pstack/skills/ketchup/SKILL.md skills/pstack/ketchup/SKILL.md

@@ -3,7 +3,7 @@
 This package carries a port of parts of
 [pstack](https://github.com/cursor/plugins/tree/main/pstack), Lauren Tan's
 skills and playbooks for coding agents (MIT license). The port fits one flow:
-a ticket goes to a merged PR, and you decide at four fixed points instead
+a ticket goes to an open PR, and you decide at two fixed points instead
 of steering the agent all the time.
 
 ## Run a ticket
@@ -15,18 +15,15 @@ of steering the agent all the time.
 The ticket can be a tracker id or URL, a file, or pasted text. The agent
 reads a tracker with the tools your session has for it, such as an MCP server
 or `gh issue view`. When it has none, it asks once for the ticket text. A
-ticket from a file or pasted text gets no tracker update at Gate D.
+ticket from a file or pasted text gets no tracker update at Gate B.
 
 | Gate | When | You do |
 |---|---|---|
 | A | The agent read the ticket and wrote a contract: goal, done check, scope, branch, open questions with its picks | Approve or correct it |
-| B | The code is done and verified | Read the catch-up, answer the one `open-pr.sh` prompt (push and PR) |
-| C | CI passes and no review thread is open | Send the sign-off request it drafted, tell it when sign-off is given |
-| D | Sign-off is given | Answer the `land-pr.sh` prompt (merge) and the tracker prompt, if any |
+| B | The code is done and verified | Read the catch-up, answer the one `open-pr.sh` prompt (push and PR) and the tracker prompt, if any |
 
-`open-pr.sh` never force-pushes. `land-pr.sh` merges only a PR that
-`watch-pr.sh` still reports `ready`. A rebase or force-push after a conflict
-is yours to do.
+The run ends when the PR is open. CI, review, and the merge are yours.
+`open-pr.sh` never force-pushes.
 
 After Gate A, the `ticket-harness` extension holds the approved contract. It
 keeps the contract in the system prompt, and before the agent stops it runs
@@ -40,8 +37,7 @@ Before Gate B, one `reviewer` subagent reads the diff with no memory of
 writing it. The agent fixes or disproves each finding before it opens the PR.
 
 Between gates the agent makes every choice it can undo, logs it, and lists it
-at the next gate. It brings review comments it classifies as `ask` to you,
-batched once per review round. Answer several numbered questions in one line,
+at the next gate. Answer several numbered questions in one line,
 such as `1 yes, 2 B`.
 
 The decision log for a ticket is at `~/.pi/agent/pstack/logs/<KEY>.tsv`. View
@@ -75,7 +71,6 @@ for a client:
 | Data | Location |
 |---|---|
 | Decision logs | `~/.pi/agent/pstack/logs/` |
-| Learned review-noise patterns | `~/.pi/agent/pstack/review-patterns/<repo>.md` |
 | Verification skills | `~/.pi/agent/skills/verify-<app>/` |
 
 ## Set up an account

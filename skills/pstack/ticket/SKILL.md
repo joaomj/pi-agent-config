@@ -1,13 +1,14 @@
 ---
 name: ticket
-description: Carry one ticket from contract to merge in this session, with four operator gates, a decision log, and a catch-up at each gate. The ticket is an id, a URL, a file, or pasted text from any tracker. Use for /skill:ticket <ticket>.
+description: Carry one ticket from contract to an open PR in this session, with two operator gates, a decision log, and a catch-up at each gate. The ticket is an id, a URL, a file, or pasted text from any tracker. Use for /skill:ticket <ticket>.
 disable-model-invocation: true
 ---
 
 # Ticket
 
-Carry the ticket named in the request from contract to merge. The operator
-decides at four gates. Between gates, work without asking.
+Carry the ticket named in the request from contract to an open PR. The
+operator decides at two gates. Between gates, work without asking. CI, review,
+and merge belong to the operator; the run ends when the PR is open.
 
 Adapted from pstack by Lauren Tan (`../LICENSE`).
 
@@ -103,31 +104,13 @@ finding as dropped, with the reason. Fix a kept finding as a bug fix: a test
 that fails first, then the fix, in a new commit. One review per ticket; a
 fix round does not get a second review.
 
-### 3. Open the PR, Gate B
+### 3. Open the PR and update the ticket, Gate B
 
-Follow `playbooks/opening-a-pr.md`. Write the catch-up, then run
+Follow `playbooks/opening-a-pr.md`. Write the catch-up with, when the ticket
+lives in a tracker this session can write, the change you propose there:
+comment text with the PR link and target status. Then run
 `scripts/open-pr.sh <base> <title> <body-file>`, which pushes and opens the
-PR in one step. Gate B: the operator answers its permission prompt.
-
-### 4. CI and review
-
-Follow `playbooks/babysit.md`. Wait for CI and reviews with
-`scripts/watch-pr.sh` in one pi-bg-bash background command and end the turn. The completion message wakes you, so the
-wait costs no tokens. Each round pushes once. Bring only the review comments
-classified `ask` to the operator, batched in one catch-up per round.
-
-### 5. Sign-off, Gate C
-
-When `scripts/watch-pr.sh` reports `ready`, write the catch-up and a draft
-sign-off request for the human reviewer. End the turn. Gate C: the operator
-sends the request and tells you when sign-off is given.
-
-### 6. Merge and update the ticket, Gate D
-
-Write the catch-up with the merge method and, when the ticket lives in a
-tracker this session can write, the change you propose there: comment text
-and target status. Then run `scripts/land-pr.sh <pr> <method>`, which merges
-only a PR that is still ready, and apply the tracker change. Gate D: the
-operator answers the permission prompts. A ticket from a file or pasted text
-gets no tracker change. Log the outcome, and
-remove the worktree when the merge is confirmed.
+PR in one step, and apply the tracker change. Gate B: the operator answers
+the permission prompts. A ticket from a file or pasted text gets no tracker
+change. Log the outcome, remove the worktree once the PR is open, and end
+the run with the PR link.
