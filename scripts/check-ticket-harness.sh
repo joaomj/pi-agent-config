@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Check extensions/ticket-harness.ts in a real Pi run against a scripted model:
 #
-# 1. A failing done check makes the agent continue; once it passes, the run
-#    settles.
+# 1. A contract recorded mid-run reaches the system prompt of that run's next
+#    request. A failing done check makes the agent continue; once it passes,
+#    the run settles.
 # 2. A resumed session gets the contract back, in its system prompt.
 # 3. A done command the permission policy asks about is never run by the
 #    harness, and continuations stop at the cap.
@@ -93,9 +94,10 @@ run "[$(contract 'test -f done.txt'),
   {\"tool\":\"bash\",\"args\":{\"command\":\"touch done.txt\"}},
   {\"text\":\"Finished.\"}]"
 [[ ${requests} -eq 4 ]] || die "red then green: expected 4 model requests, got ${requests}"
+nth 2 | grep -q 'Approved contract for T-1' || die "same run: the new contract is not in the next request"
 nth 3 | grep -q 'is not done (check 1 of 2)' || die "red then green: the failing check did not reach the model"
 grep -q 'is not done (check 2' "${work}/requests.jsonl" && die "red then green: a passing check still continued"
-echo "OK: a failing done check continues the run, and a passing one settles it"
+echo "OK: a new contract reaches the same run, a failing done check continues it, and a passing one settles it"
 
 # 2. Resume.
 run '[{"text":"Still done."}]' --continue

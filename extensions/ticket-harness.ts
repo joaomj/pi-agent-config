@@ -39,6 +39,13 @@ interface Contract {
 export default function (pi: ExtensionAPI) {
   let contract: Contract | undefined;
   let continuations = 0;
+  // The contract section this run's prompt started with.
+  let promptSection: string | undefined;
+
+  const section = () =>
+    contract && existsSync(contract.worktree)
+      ? `Approved contract for ${contract.key}. Do not relax its done check.\n\n${contract.text}`
+      : undefined;
 
   const restore = (ctx: ExtensionContext) => {
     contract = undefined;
@@ -85,11 +92,18 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event) => {
     if (event.messageType === "user") continuations = 0;
     const sections = event.systemPromptOptions.sections;
-    if (contract && existsSync(contract.worktree)) {
-      sections[SECTION] = `Approved contract for ${contract.key}. Do not relax its done check.\n\n${contract.text}`;
-    } else {
-      delete sections[SECTION];
-    }
+    promptSection = section();
+    if (promptSection) sections[SECTION] = promptSection;
+    else delete sections[SECTION];
+  });
+
+  // A contract recorded or replaced during the run reaches the prompt with the
+  // next request, and again after a compaction, as a system message that
+  // patches the section.
+  pi.on("context", async (event) => {
+    const current = section();
+    if (!current || current === promptSection) return;
+    return { messages: [...event.messages, { role: "system", content: "", sections: { [SECTION]: current }, timestamp: Date.now() }] };
   });
 
   pi.on("agent_before_settle", async (event, ctx) => {
