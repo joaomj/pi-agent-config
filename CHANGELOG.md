@@ -2,6 +2,19 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.12.0] - 2026-11-29
+
+### Changed
+
+- End the ticket flow when the PR opens
+- Show a contract recorded mid-run in that run's prompt
+- Keep only reviewer findings that a run reproduces
+- Hold the ticket contract and review each diff before its PR
+- Fix three faults found by real ticket runs
+- Calibrate the permission policy and give each ticket gate one step
+- Consolidate on pstack and close the long-timeout permission bypass
+- Remove the pi-undo extension
+
 ## [v0.11.1] - 2026-11-22
 
 ### Changed
