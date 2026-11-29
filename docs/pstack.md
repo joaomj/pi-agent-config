@@ -3,7 +3,7 @@
 This package carries a port of parts of
 [pstack](https://github.com/cursor/plugins/tree/main/pstack), Lauren Tan's
 skills and playbooks for coding agents (MIT license). The port fits one flow:
-a Jira ticket goes to a merged PR, and you decide at four fixed points instead
+a ticket goes to an open PR, and you decide at two fixed points instead
 of steering the agent all the time.
 
 ## Run a ticket
@@ -12,16 +12,32 @@ of steering the agent all the time.
 /skill:ticket PROJ-123
 ```
 
+The ticket can be a tracker id or URL, a file, or pasted text. The agent
+reads a tracker with the tools your session has for it, such as an MCP server
+or `gh issue view`. When it has none, it asks once for the ticket text. A
+ticket from a file or pasted text gets no tracker update at Gate B.
+
 | Gate | When | You do |
 |---|---|---|
 | A | The agent read the ticket and wrote a contract: goal, done check, scope, branch, open questions with its picks | Approve or correct it |
-| B | The code is done and verified | Read the catch-up, answer the push and PR prompts |
-| C | CI passes and no review thread is open | Send the sign-off request it drafted, tell it when sign-off is given |
-| D | Sign-off is given | Answer the merge and Jira prompts |
+| B | The code is done and verified | Read the catch-up, answer the one `open-pr.sh` prompt (push and PR) and the tracker prompt, if any |
+
+The run ends when the PR is open. CI, review, and the merge are yours.
+`open-pr.sh` never force-pushes.
+
+After Gate A, the `ticket-harness` extension holds the approved contract. It
+keeps the contract in the system prompt, and before the agent stops it runs
+the done command in the worktree and checks that tracked files are
+committed. When either fails, the agent continues, at most twice per message
+from you. The harness runs the done command only when the permission policy
+allows it without a prompt; otherwise it tells the agent to run it.
+`scripts/check-ticket-harness.sh` tests this.
+
+Before Gate B, one `reviewer` subagent reads the diff with no memory of
+writing it. The agent fixes or disproves each finding before it opens the PR.
 
 Between gates the agent makes every choice it can undo, logs it, and lists it
-at the next gate. It brings review comments it classifies as `ask` to you,
-batched once per review round. Answer several numbered questions in one line,
+at the next gate. Answer several numbered questions in one line,
 such as `1 yes, 2 B`.
 
 The decision log for a ticket is at `~/.pi/agent/pstack/logs/<KEY>.tsv`. View
@@ -55,17 +71,16 @@ for a client:
 | Data | Location |
 |---|---|
 | Decision logs | `~/.pi/agent/pstack/logs/` |
-| Learned review-noise patterns | `~/.pi/agent/pstack/review-patterns/<repo>.md` |
 | Verification skills | `~/.pi/agent/skills/verify-<app>/` |
 
 ## Set up an account
 
 1. Install the package, as in the [README](../README.md#install).
-2. Name the Atlassian MCP server `atlassian` in `~/.pi/agent/mcp.json`. The
-   policy asks before any tool of a server whose name contains "atlassian",
-   except reads (`get*`, `list*`, `search*`, `lookup*`, `download*`, `fetch`).
-   Under another server name, only tools with Jira, Confluence, or Bitbucket in
-   their names ask. The policy also applies to MCP calls made from `codemode`.
+2. Optional: connect your tracker, as an MCP server or a CLI. Check that the
+   permission policy asks before its writes. The shipped policy covers
+   Atlassian servers and `gh` issue writes, as
+   [Permission checks](extensions.md#permission-checks) describes. For another
+   tracker, add ask rules for its write tools to `local.json`.
 
 ## Subagents
 
@@ -77,6 +92,15 @@ can use the same model providers as your session.
 Writing subagents, such as the `worker` seats of `/arena`, also load your
 permission extension. A child forwards its permission prompts to your
 interactive session; in print mode they are denied.
+
+The package sets no subagent models. A subagent uses your session's model
+unless you choose another in `~/.pi/agent/settings.json`, for example a
+different model for `reviewer`, so it does not share the author's blind
+spots:
+
+```json
+{ "subagents": { "agentOverrides": { "reviewer": { "model": "<provider>/<model>" } } } }
+```
 
 ## Keep the port current
 
