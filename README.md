@@ -35,7 +35,7 @@ My rules, prompt templates, skills, and extensions for the
   checks.
 - **Fast search.** [`@ff-labs/pi-fff`](https://www.npmjs.com/package/@ff-labs/pi-fff)
   adds indexed file and content search.
-- **Visibility.** [`@joaomj/pi-claude-usage`](https://www.npmjs.com/package/@joaomj/pi-claude-usage)
+- **Visibility.** The [Claude usage](extensions/claude-usage/index.ts) extension
   shows the Claude subscription quota in the footer.
 - **Your own browser.** The [`user-browser`](skills/tooling/user-browser/SKILL.md)
   skill lets the agent read and operate your Chrome or Brave, with your tabs

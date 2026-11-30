@@ -103,8 +103,7 @@ is denied. The package does not load its prompt templates or its
 
 ### Claude usage footer
 
-[Claude usage](https://github.com/joaomj/pi-extensions/tree/main/extensions/claude-usage)
-0.2.0 shows remaining Claude subscription quota (5-hour and weekly windows) in
+[Claude usage](../extensions/claude-usage/index.ts) shows remaining Claude subscription quota (5-hour and weekly windows) in
 the footer, with a `/claude-account` picker when several Claude logins exist on
 the machine.
 
@@ -136,8 +135,7 @@ them. [Add-ons](add-ons.md) has the install steps.
 optional provider extension. It needs a paid Claude plan, a Claude Code CLI in
 the qualified range (`>=2.1.263 <2.2.0`), and a Claude Code login. Installing
 the package alone does not configure or authenticate a provider. It stays a
-standalone repository (stars, issues, and tag-driven releases) and is not part
-of the monorepo below.
+standalone repository with its own issues and tag-driven releases.
 
 ## Evaluated and not installed
 
@@ -156,28 +154,3 @@ evaluation is not repeated without new evidence:
 - `pi-powerline-footer`: powerline status bar and editor chrome. Skipped: heaviest
   render and input overhead of the reviewed set, mostly cosmetic, and it competes
   for the same footer space as the task list and usage segments above.
-
-## Maintaining the maintainer's extensions
-
-`pi-claude-usage` lives in the
-[`joaomj/pi-extensions`](https://github.com/joaomj/pi-extensions) monorepo and
-publishes to npm from it (pnpm workspaces plus changesets). Pi installs it from npm;
-there are no git-subdirectory installs to maintain.
-
-Releases are automated: push a changeset, merge the `chore: release` PR, and the
-Release workflow publishes through npm trusted publishing (GitHub OIDC, no
-tokens). Bootstrapping a new package still needs one manual first publish,
-because npm can only attach a trusted publisher to a package that already
-exists:
-
-```bash
-pnpm --filter <package> publish --access public --no-git-checks
-```
-
-then attach the repository as trusted publisher on the package's npm settings page.
-
-## Check your setup
-
-Use `pi list` to inspect your package declarations. Restart Pi after installing extensions.
-Review upstream changes before you move a pinned version.
-Shared prompts and instructions can refer to optional tools; adapt them when you omit a package.

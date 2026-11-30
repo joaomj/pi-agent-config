@@ -152,7 +152,7 @@ and exclude what you do not want. For example, to drop the Claude quota footer:
 {
   "source": "git:github.com/joaomj/pi-agent-config@v0.12.0",
   "extensions": [
-    "!node_modules/@joaomj/pi-claude-usage/**"
+    "!extensions/claude-usage/**"
   ]
 }
 ```
