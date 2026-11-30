@@ -2,6 +2,12 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.12.1] - 2026-11-29
+
+### Changed
+
+- Ship the Claude usage footer from this package
+
 ## [v0.12.0] - 2026-11-29
 
 ### Changed
