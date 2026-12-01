@@ -24,7 +24,8 @@ pstack/skills/figure-it-out/SKILL.md prompts/figure-it-out.md
 pstack/skills/unslop/SKILL.md skills/pstack/unslop/SKILL.md
 pstack/skills/technical-writing/SKILL.md skills/pstack/technical-writing/SKILL.md
 pstack/skills/bro/SKILL.md prompts/bro.md
-pstack/skills/reframe/SKILL.md prompts/reframe.md
+pstack/skills/reframe/SKILL.md AGENTS.md
+pstack/skills/sharpen/SKILL.md AGENTS.md
 pstack/skills/correct/SKILL.md prompts/correct.md
 pstack/skills/blast-radius/SKILL.md prompts/blast-radius.md
 pstack/skills/benchmark-checklist/SKILL.md skills/pstack/benchmark-checklist/SKILL.md

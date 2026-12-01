@@ -70,6 +70,7 @@ repository's guidance. Write the contract, then end the turn:
 ```text
 Ticket: <KEY> <title> (<where it came from>)
 Goal: <one sentence>
+Frame: <the expert name for the problem and the method you will use>
 Done: <one shell command, run in the worktree, that exits 0 only when the acceptance criteria hold>
 Scope: <in> / <out>
 Work: worktree <path> off <base>, branch <name>

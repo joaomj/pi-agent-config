@@ -45,7 +45,7 @@ My rules, prompt templates, skills, and extensions for the
   SSH tunnel.
 - **Commands and skills.** [Prompt templates](prompts/) add the on-demand
   pstack commands `/arena`, `/interrogate`, `/swarm`, `/architect`,
-  `/figure-it-out`, `/how`, `/why`, `/blast-radius`, `/correct`, `/reframe`,
+  `/figure-it-out`, `/how`, `/why`, `/blast-radius`, `/correct`,
   `/no-comments`, and `/bro`, plus `/architecture-diagram`.
   [Skills](skills/) cover the pstack ticket flow, technical writing and
   unslop, verification skills, benchmark vetting, self-improvement from
