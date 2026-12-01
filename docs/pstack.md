@@ -53,7 +53,7 @@ it with `column -s$'\t' -t <file>`. To resume a ticket in a new session, run
 | `/skill:create-verification-skill` | Generate a skill that drives a repository's app and saves evidence |
 | `/skill:maintain-verification-skill` | Check that such a skill still matches the app |
 | `/skill:benchmark-checklist` | Vet a performance number before you report or act on it. The agent also loads it on its own when it measures one |
-| `/skill:improve-me reflect` | Turn lessons from this session into edits to skills, rules, or checks |
+| `/skill:improve-me [reflect \| repo]` | Turn repeated mistakes into checks, scripts, or rule edits. With no argument, from the last 14 days of sessions; `reflect`, from this session; `repo`, from this repository's history, committing the fixes on a new branch |
 | `/no-comments [scope]` | Delete comments the code does not need, through a `comment-sicko` subagent, and fix what they covered for |
 | `/how <question>` | Explain a subsystem, through a read-only scout |
 | `/why <target>` | Explain why code is the way it is, from commits and PRs |
