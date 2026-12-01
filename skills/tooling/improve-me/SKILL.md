@@ -1,6 +1,6 @@
 ---
 name: improve-me
-description: Turn repeated fixes into structure. Mines the last N days of Pi session logs for recurring corrections, policy denials, errors, and manual procedures, then proposes the strongest durable fix for each (guard hook, linter or CI check, script, permission rule, skill, or rule text as a last resort) and removes prose a structural fix makes redundant. Use when the user asks to improve me, automate fixes, find repeatable processes, encode lessons, or reduce repeated corrections.
+description: Turn repeated fixes into structure. Mines the last N days of Pi session logs for recurring corrections, policy denials, errors, and manual procedures, then proposes the strongest durable fix for each (guard hook, linter or CI check, script, permission rule, skill, or rule text as a last resort) and removes prose a structural fix makes redundant. Use when the user asks to improve me, automate fixes, find repeatable processes, encode lessons, or reduce repeated corrections; with `reflect`, mines only the current session; with `repo`, mines the current repository's history and fixes the mistakes agents repeat in it.
 disable-model-invocation: true
 ---
 
@@ -16,10 +16,44 @@ harness or toolchain enforces it, not as more instructions.
   second rule.
 
 This skill applies the "Encode Lessons in Structure" principle from poteto's
-[pstack](https://github.com/cursor/plugins/tree/main/pstack) to Pi session logs.
+[pstack](https://github.com/cursor/plugins/tree/main/pstack) to Pi session logs
+and repository history.
 
 Let `SKILL_ROOT` be the directory containing this file. Everything runs
 locally. Never upload transcripts or excerpts.
+
+## Reflect on one session
+
+When the user says `reflect`, the source is this session only. Skip step 1.
+Read this conversation; if it was compacted, read the newest session file for
+this cwd under `~/.pi/agent/sessions/`. Look for corrections the user gave,
+commands and quirks you had to discover, context the user supplied that you
+could have fetched, checks you skipped or ran on the wrong artifact, and
+skills that should have fired.
+
+One session cannot show recurrence, so this replaces the bar in step 2: keep a
+lesson only if it will still hold in six months and would change what a
+future agent does. Drop one-offs and details that drift, such as SHAs,
+versions, and counts. A skill that should have fired gets its description
+tuned. Then continue with steps 3 and 4.
+
+## Fix one repository
+
+When the user says `repo` or names a mistake agents keep making in the current
+repository, the source is that repository's record. Skip step 1. Start from
+the mistake the user named, if any. Read recent commits, reverts, review
+comments, agent instruction files, and comments that explain workarounds.
+Assume every contributor is an agent that sees only the files it opened,
+copies the nearest example, and takes the shortest path that compiles. A fix
+works when a change that looks right from one file is right for the whole
+repository.
+
+In step 2, a mistake class counts once it happened twice. Choose fixes with
+step 3, then implement them instead of drafting: the most frequent classes
+first, on a new branch, one commit per class. Prove each new check fails on a
+real past mistake, and run the same command locally and in CI. An exception
+goes on the offending line with a reason and an expiry date, and needs the
+user's approval. Report with step 4, with the commits instead of drafts.
 
 ## 1. Mine the sessions
 
@@ -70,7 +104,10 @@ Pick the first level that can enforce the lesson. Go down only when the level
 above cannot express it.
 
 1. **Remove the cause.** Delete the step, file, or option that invites the
-   mistake. Fix the tool that fails.
+   mistake. Fix the tool that fails. Give each piece of state one owner and
+   each task one supported way. Hide internals so the wrong import fails.
+   Replace hand-synced lists with one source of truth. Delete old ways and dead
+   code an agent would copy.
 2. **Guard hook**: a Pi extension `tool_call` handler that blocks or rewrites
    the call. Parse the command, never match on raw text, and fail closed with
    a reason that says what to do instead.
@@ -78,6 +115,10 @@ above cannot express it.
    that policy file. Give the user the exact rule and reason text to add.
 4. **Project check**: a linter rule, type, test, pre-commit hook, or CI step
    in the affected repository, so it fails for every contributor and agent.
+   Prefer a type that makes the bad state impossible to write. A lint or CI
+   error names the file, type, or function to use instead. When the pattern is
+   already common, fail only when a change adds more. Fix or delete a test
+   that passes when its behavior breaks or fails when only internals change.
 5. **Script or command**: a repeated multi-step procedure becomes one script
    that is idempotent and validates its inputs. Write it once and reference it.
 6. **Skill or prompt template**: a repeatable process that needs judgment.
@@ -110,6 +151,9 @@ Draft each proposed artifact (extension, script, rule edit, skill diff) under
 ## Boundaries
 
 - Do not edit real configs, extensions, skills, `AGENTS.md`, or repositories
-  until the user approves each change.
-- Never commit or push without explicit approval.
+  until the user approves each change. Exception: in `repo` scope, commit
+  fixes to that repository on a new branch.
+- Never push without explicit approval.
 - When quoting sessions, redact secrets, tokens, and credentials.
+- Edit a skill in its source repository. A copy that `pi install` placed under
+  `~/.pi/agent/` is replaced on the next update.

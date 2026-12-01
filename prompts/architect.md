@@ -11,6 +11,3 @@ state has one owner, each task has one way to do it, and callers need to know
 least. Redesign instead of patching when workarounds repeat.
 
 Present both sketches side by side, your pick, and why. Write no code.
-
-For a large or contested design, say so and recommend `/arena` instead of
-deciding alone.

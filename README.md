@@ -31,7 +31,7 @@ My rules, prompt templates, skills, and extensions for the
   package keeps the policy current: it blocks credential reads and asks before
   pushes, PR and issue writes, and Atlassian and Slack writes.
   [`pi-subagents`](https://www.npmjs.com/package/pi-subagents) runs child
-  sessions for `/how`, `/arena`, `/interrogate`, and `/swarm`, under the same
+  sessions for `/how` and `/swarm`, under the same
   checks.
 - **Fast search.** [`@ff-labs/pi-fff`](https://www.npmjs.com/package/@ff-labs/pi-fff)
   adds indexed file and content search.
@@ -44,12 +44,12 @@ My rules, prompt templates, skills, and extensions for the
   and hands logins back to you. When the agent runs on another computer, the
   extension connects to it over Tailscale.
 - **Commands and skills.** [Prompt templates](prompts/) add the on-demand
-  pstack commands `/arena`, `/interrogate`, `/swarm`, `/architect`,
-  `/figure-it-out`, `/how`, `/why`, `/blast-radius`, `/correct`, `/reframe`,
-  and `/bro`, plus `/architecture-diagram`.
-  [Skills](skills/) cover the pstack ticket flow, technical writing and
-  unslop, verification skills, self-improvement from session logs, Proton Pass
-  credentials, and your own browser.
+  pstack commands `/swarm`, `/architect`, `/figure-it-out`, `/how`, `/why`,
+  `/no-comments`, and `/bro`, plus `/architecture-diagram`.
+  [Skills](skills/) cover the pstack ticket flow, technical writing,
+  verification skills, benchmark vetting, self-improvement from
+  session logs and repository history, Proton Pass credentials, and your own
+  browser.
 
 The package does not change your providers, models, or MCP servers. It does
 write your permission policy: the [shipped rules](permissions/pi-permission-system.json)

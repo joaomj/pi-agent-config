@@ -27,8 +27,6 @@ riskiest unknown first, and scaffolding and verification before features.
 
 - Build the verification harness before the work, with a baseline from the
   state before the change, so each check reads "old value against new value".
-- For a one-way-door design decision, recommend `/arena`. Skip it for
-  mechanical work whose shape is already clear.
 - Parallelize only across seams that share no state, each writer in its own
   worktree. Prefer one loop.
 - Write the phase list down; the operator reviews it.
