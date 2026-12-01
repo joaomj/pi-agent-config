@@ -93,7 +93,7 @@ default is the backstop.
 
 [`pi-subagents`](https://www.npmjs.com/package/pi-subagents) 0.89.2 adds the
 `subagent` tool, which runs child agent sessions, and its usage skill. The
-pstack commands `/how`, `/arena`, `/interrogate`, and `/swarm` use it, and the
+pstack commands `/how` and `/swarm` use it, and the
 package's read-only [`scout`](../agents/scout.md) replaces its built-in agent
 of that name. A background child loads your extensions, so the permission
 checks also apply in a writing child, and the child forwards an `ask` to your

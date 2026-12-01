@@ -15,8 +15,7 @@ You own the design and the code, in this session.
    surface is not a pass; flag it.
 5. Rebase into small, ordered commits before the PR.
 
-When the design is contested or a one-way door, say so at the next gate. The
-operator can run `/arena` or `/interrogate`; do not start a panel yourself.
+When the design is contested or a one-way door, say so at the next gate.
 
 Report: what you built, what you chose and why, and the open decisions. Use a
 table for design alternatives.

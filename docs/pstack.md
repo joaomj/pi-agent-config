@@ -48,7 +48,6 @@ it with `column -s$'\t' -t <file>`. To resume a ticket in a new session, run
 
 | Command | Use |
 |---|---|
-| `/skill:ketchup` | A catch-up on what changed and what waits on you |
 | `/skill:show-me-your-work` | Keep a decision log for other long work |
 | `/skill:create-verification-skill` | Generate a skill that drives a repository's app and saves evidence |
 | `/skill:maintain-verification-skill` | Check that such a skill still matches the app |
@@ -58,13 +57,12 @@ it with `column -s$'\t' -t <file>`. To resume a ticket in a new session, run
 | `/how <question>` | Explain a subsystem, through a read-only scout |
 | `/why <target>` | Explain why code is the way it is, from commits and PRs |
 | `/architect <change>` | Two sketched shapes and a pick, before code |
-| `/arena <task> [seats: ...]` | Competing candidates on several models, judged and grafted |
-| `/interrogate [scope] [seats: ...]` | Adversaries try to break a change; only proven findings stay |
 | `/swarm <task>` | Independent slices to parallel subagents |
 | `/figure-it-out <task>` | Design and run an auditable workflow for a large task |
+| `/bro` | Restate the last reply in plain words |
 
-`/arena`, `/interrogate`, and `/swarm` cost one full agent run per seat or
-worker. Use them on request, not by default.
+`/swarm` costs one full agent run per worker. Use it on request, not by
+default.
 
 ## Where client data lives
 
@@ -93,7 +91,7 @@ It runs in the background and loads your extensions, so it can use the same
 model providers as your session. `comment-sicko` serves `/no-comments`: it
 edits comments only, and the parent session checks its diff.
 
-Writing subagents, such as the `worker` seats of `/arena`, also load your
+Writing subagents, such as the `worker` slices of `/swarm`, also load your
 permission extension. A child forwards its permission prompts to your
 interactive session; in print mode they are denied.
 

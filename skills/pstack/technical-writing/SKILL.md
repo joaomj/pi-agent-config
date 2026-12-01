@@ -65,7 +65,16 @@ One document, one mode. Don't mix modes. Split and link instead.
 
 ## Voice and repo specifics
 
-- Apply the **unslop** skill to every doc this skill touches. That skill owns the slop-pattern catalog: AI vocabulary, filler, hedging, formatting tells.
+- Cut these AI tells:
+  - Trailing "-ing" phrases that add no fact, such as "ensuring...".
+  - Vague attributions, such as "experts believe". Name the source or delete the claim.
+  - AI vocabulary: additionally, crucial, delve, enhance, foster, landscape, pivotal, showcase, testament, underscore, vibrant.
+  - "Serves as", "stands as", or "boasts" in place of "is" or "has".
+  - "Not just X, but Y", and ideas forced into threes.
+  - "From X to Y" when X and Y do not sit on a real scale.
+  - Chatbot phrases, praise openers, and generic conclusions.
+  - More than one hedge. Use "may".
+  - Decorative emojis, curly quotes, bold on every proper noun, and a bold label that restates its line.
 - PR descriptions and commit messages are writing too. Every layer except Diátaxis applies to them. A PR body is a briefing that a reviewer can read in under a minute. Do not paste swarm logs, SHA lists, or metric tables. Link them.
 - Product UI strings are not documentation. Use your product's copy guidelines for those.
 - Write real paths. Make every count or tree claim true at the commit that lands it, and include the command that regenerates it.
