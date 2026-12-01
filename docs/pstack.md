@@ -52,6 +52,9 @@ it with `column -s$'\t' -t <file>`. To resume a ticket in a new session, run
 | `/skill:show-me-your-work` | Keep a decision log for other long work |
 | `/skill:create-verification-skill` | Generate a skill that drives a repository's app and saves evidence |
 | `/skill:maintain-verification-skill` | Check that such a skill still matches the app |
+| `/skill:benchmark-checklist` | Vet a performance number before you report or act on it. The agent also loads it on its own when it measures one |
+| `/skill:improve-me reflect` | Turn lessons from this session into edits to skills, rules, or checks |
+| `/no-comments [scope]` | Delete comments the code does not need, through a `comment-sicko` subagent, and fix what they covered for |
 | `/how <question>` | Explain a subsystem, through a read-only scout |
 | `/why <target>` | Explain why code is the way it is, from commits and PRs |
 | `/architect <change>` | Two sketched shapes and a pick, before code |
@@ -84,10 +87,11 @@ for a client:
 
 ## Subagents
 
-The package ships one agent, `scout`, which replaces the `pi-subagents`
-built-in of that name. It can only read: its tools are `read`, `grep`,
-`find`, and `ls`. It runs in the background and loads your extensions, so it
-can use the same model providers as your session.
+The package ships two agents. `scout` replaces the `pi-subagents` built-in of
+that name. It can only read: its tools are `read`, `grep`, `find`, and `ls`.
+It runs in the background and loads your extensions, so it can use the same
+model providers as your session. `comment-sicko` serves `/no-comments`: it
+edits comments only, and the parent session checks its diff.
 
 Writing subagents, such as the `worker` seats of `/arena`, also load your
 permission extension. A child forwards its permission prompts to your
