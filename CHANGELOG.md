@@ -2,6 +2,18 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.13.0] - 2026-12-01
+
+### Changed
+
+- Make release.sh rewrite install tags with perl so it runs on macOS
+- Add review-ticket: check a change against its ticket in a fresh context
+- Replace chrome-cdp with opencode browse in the user-browser skill
+- Drop arena, interrogate, blast-radius, ketchup, and unslop; fold their rules into AGENTS.md and the remaining skills
+- Merge /correct into improve-me as the repo scope
+- Make expert framing a default rule and drop /reframe
+- Port benchmark-checklist, reflect, and no-comments from pstack
+
 ## [v0.12.1] - 2026-11-29
 
 ### Changed
