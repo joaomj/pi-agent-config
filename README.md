@@ -46,10 +46,10 @@ My rules, prompt templates, skills, and extensions for the
 - **Commands and skills.** [Prompt templates](prompts/) add the on-demand
   pstack commands `/swarm`, `/architect`, `/figure-it-out`, `/how`, `/why`,
   `/no-comments`, and `/bro`, plus `/architecture-diagram`.
-  [Skills](skills/) cover the pstack ticket flow, technical writing,
-  verification skills, benchmark vetting, self-improvement from
-  session logs and repository history, Proton Pass credentials, and your own
-  browser.
+  [Skills](skills/) cover the pstack ticket flow, review of a change
+  against its ticket, technical writing, verification skills, benchmark
+  vetting, self-improvement from session logs and repository history, Proton
+  Pass credentials, and your own browser.
 
 The package does not change your providers, models, or MCP servers. It does
 write your permission policy: the [shipped rules](permissions/pi-permission-system.json)

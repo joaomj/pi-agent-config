@@ -90,19 +90,13 @@ committed; when either fails, you continue. Follow `playbooks/bug-fix.md` or
 done check on the real artifact. A verification skill for this repository,
 when one exists, is the proof surface.
 
-When the done check passes, send one `reviewer` subagent with `cwd` set to
-the worktree. The reviewer cannot run commands, so paste the contract and the
-text of `git diff origin/<base>...HEAD` into the task, with this brief:
+When the done check passes, review the diff as
+`../review-ticket/SKILL.md` steps 2 and 3 describe, with the approved contract
+as the criteria and `git diff origin/<base>...HEAD` as the diff, in the
+worktree.
 
-> Find defects that break this contract. For each, give the `file:line`, a
-> command that shows it, the output the code gives, and the output the
-> contract requires. Leave out style, naming, structure, and risks that need
-> a future change to matter. No findings is a valid result.
-
-Run each finding's command yourself. Keep a finding only when the output
-shows the failure and the failure breaks the contract; log every other
-finding as dropped, with the reason. Fix a kept finding as a bug fix: a test
-that fails first, then the fix, in a new commit. One review per ticket; a
+Log every dropped finding with its reason. Fix a kept finding as a bug fix:
+a test that fails first, then the fix, in a new commit. One review per ticket; a
 fix round does not get a second review.
 
 ### 3. Open the PR and update the ticket, Gate B

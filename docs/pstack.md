@@ -48,6 +48,7 @@ it with `column -s$'\t' -t <file>`. To resume a ticket in a new session, run
 
 | Command | Use |
 |---|---|
+| `/skill:review-ticket <commit\|branch> <ticket>` | Check a finished change against its ticket in a fresh session: one verdict per criterion with `file:line` proof, and only findings a command reproduces |
 | `/skill:show-me-your-work` | Keep a decision log for other long work |
 | `/skill:create-verification-skill` | Generate a skill that drives a repository's app and saves evidence |
 | `/skill:maintain-verification-skill` | Check that such a skill still matches the app |
