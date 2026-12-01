@@ -97,6 +97,8 @@ bundle them. [Add-ons](docs/add-ons.md) has the setup steps.
 - [Extensions in use](docs/extensions.md): what each bundled package does and
   what it costs.
 - [Workflow scope](docs/tech-context.md) and [Model setup](docs/model-setup.md).
+- [Next steps](docs/next-steps.md): planned work, starting with a broker user
+  that keeps tokens and passwords out of the agent's view.
 - [Contributing](CONTRIBUTING.md): checks and releases.
 
 Retain the license notices when you copy resources, including
