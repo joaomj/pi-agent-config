@@ -1,14 +1,15 @@
 ---
 name: user-browser
-description: Read and operate the user's own Chromium browser (Chrome, Brave, Edge) with its real tabs and logins, on this machine or shared from their desktop to a headless server over SSH. Use when a task needs a page the user is logged into, a tab they have open, or a site that blocks fresh browsers; also to set up desktop sharing (cdp-share) or a throwaway headless browser. Not for public pages that curl, an API, or a CLI can fetch.
+description: Read and operate the user's own Chromium browser (Chrome, Brave, Edge, Arc) with its real logins, on this machine or on the user's desktop over Tailscale. Use when a task needs a page the user is logged into, a tab they lend, a page that needs JavaScript, or a site that blocks plain HTTP clients; also to set up or pair the browse extension. Not for public pages that curl, an API, or a CLI can fetch.
 ---
 
 # User browser
 
-`scripts/cdp` runs [chrome-cdp](https://github.com/pasky/chrome-cdp-skill)
-1.1.0, bundled with this package, against the user's browser over the Chrome
-DevTools Protocol. It needs Node.js 22 or later and nothing else. Paths below
-are relative to this skill's directory.
+`scripts/browse` runs [browse](https://github.com/anomalyco/browse) 0.1.5,
+bundled with this package, with automatic updates off. browse has two parts:
+a relay that runs next to the agent and starts on the first command, and a
+browser extension that runs the relay's commands in the user's browser. It
+needs Node.js 22 or later. Paths below are relative to this skill's directory.
 
 ## Rules
 
@@ -18,199 +19,152 @@ are relative to this skill's directory.
   message or email, posting, buying, deleting, accepting terms, changing
   account settings, or submitting a form. Reading is fine within the task.
 - **Never type passwords, codes, or card numbers.** When a page asks for a
-  login or a second factor, ask the user to complete it in the browser, then
-  continue.
+  login, a second factor, a captcha, or a payment, use `handoff` and wait.
 - **Never read cookies, local storage, saved passwords, or tokens** with
-  `eval` or `evalraw`, even if the page allows it.
-- **Touch only the tabs the task needs.** Prefer a tab you open with `open`
-  over the user's tabs. Do not navigate away from a user's tab without asking.
-- **Clean up** when the task ends: close the tabs you opened, run
-  `scripts/cdp stop`, and tell the user they can stop `cdp-share`.
+  `eval` or `execute`, even if the page allows it.
+- **Work in your own tabs.** Open them with `navigate` and a `--group` named
+  after the task. Use a tab of the user's only when they lend it to you with
+  the browse toolbar button.
+- **Open read-only tabs for reading tasks**: `--readOnly` refuses clicks,
+  typing, and navigation in that tab.
+- **Clean up** when the task ends: close the group you opened. Tabs you
+  forget close after 10 idle minutes.
 
 ## 1. Check the connection
 
 ```bash
-scripts/cdp check
+scripts/browse status
 ```
-
-It prints which browser it uses, then lists the open tabs. The wrapper picks
-the first that applies:
-
-1. `CDP_PORT_FILE`, when set.
-2. A browser shared from the user's desktop with `cdp-share`, when
-   `~/.cache/cdp-share/DevToolsActivePort` exists.
-3. A Chromium browser on this machine, which `cdp.mjs` finds by itself.
 
 | Result | Meaning | Do this |
 |---|---|---|
-| A tab list | Connected | Continue |
-| Exit code 3, "the shared browser is not connected" | The desktop tunnel is down | Ask the user to run `cdp-share` on their desktop, or start it as in [Share a desktop browser](#share-a-desktop-browser), then retry |
-| `No DevToolsActivePort found` | No shared browser, and remote debugging is off here | Ask the user to turn on remote debugging, see [Set up](#set-up) |
-| The command waits, then times out | The browser shows "Allow debugging?" | Ask the user to click Allow, then retry |
+| A connected browser | Ready | Continue |
+| `Relay: not running` | No agent used browse since the relay stopped | Continue: the first tool command starts it |
+| `No browser has connected to browse yet` | The extension is missing, off, or not paired | Do [Set up](#set-up) with the user |
+| A paired browser that is offline | The browser is closed, or the desktop cannot reach the relay | Ask the user to open the browser; for a remote relay, check [the firewall](#browser-on-another-computer) |
 
-## 2. The approval prompt
+## 2. Commands
 
-The browser asks "Allow debugging?" when a new client connects and when you
-first access a tab. Until the user clicks Allow, commands wait and time out.
-A helper process per tab keeps the session open, so each tab asks once. The
-helpers exit after 20 minutes idle or with `stop`.
-
-**Before the first command on a tab, tell the user to watch for the prompt.**
-`open` creates a new tab, so each `open` asks again.
-
-## 3. Commands
-
-`<target>` is a unique prefix of the target ID that `list` prints, for example
-`6BE827FA`. The wrapper takes the same commands as `cdp.mjs`.
+`<tab>` is the id that `navigate` returns, or an id you choose with
+`tabs --action=new --id=<name>`. `<ref>` is a ref such as `e12` from the
+latest `snapshot`.
 
 ```bash
-scripts/cdp list                         # open tabs: target ID, title, URL
-scripts/cdp open [url]                   # new tab (asks for Allow)
-scripts/cdp snap    <target>             # accessibility tree, compact
-scripts/cdp html    <target> [selector]  # HTML of the page or of one element
-scripts/cdp eval    <target> <expr>      # JavaScript in the page
-scripts/cdp shot    <target> [file]      # viewport screenshot, prints the DPR
-scripts/cdp nav     <target> <url>       # navigate and wait for load
-scripts/cdp click   <target> <selector>  # click by CSS selector
-scripts/cdp clickxy <target> <x> <y>     # click at CSS pixels
-scripts/cdp type    <target> <text>      # type at the focused element
-scripts/cdp loadall <target> <selector> [ms]  # click "load more" until gone
-scripts/cdp net     <target>             # resource timing entries
-scripts/cdp evalraw <target> <method> [json]  # raw CDP command
-scripts/cdp stop [target]                # stop helper processes
+scripts/browse navigate <url> --group=<task>      # new background tab; prints its id
+scripts/browse navigate <url> --tab <tab>         # go to url in that tab
+scripts/browse snapshot --tab <tab>               # page outline with refs
+scripts/browse snapshot --tab <tab> --diff        # only what changed
+scripts/browse snapshot --tab <tab> --find=<text> # lines that match, with context
+scripts/browse click --tab <tab> --ref=<ref>
+scripts/browse fill  --tab <tab> --ref=<ref> --value=<text>
+scripts/browse press --tab <tab> --key=Enter
+scripts/browse wait_for --tab <tab> --text=<text>
+scripts/browse eval  --tab <tab> --expression='<js>'
+scripts/browse screenshot --tab <tab> --output <file.png>
+scripts/browse upload --tab <tab> --ref=<ref> --files='["/path/file"]'
+scripts/browse handoff --tab <tab> --message="<what the user should do>"
+scripts/browse tabs                               # your tabs and lent tabs
+scripts/browse tabs --action=close --group=<task>
+scripts/browse execute --tab <tab> --file <script.js>
+scripts/browse tools                              # every tool
+scripts/browse <tool> --help                      # one tool's options
 ```
 
-## 4. Work with a page
+Write tool options as `--name=value`: browse 0.1.5 refuses `--name value`
+with "needs a value". Only `--tab`, `--json`, `--output`, and `--file` also
+take a space. Tool results are JSON. `--json '<object>'` passes all arguments
+at once.
 
-**Read.** Start with `snap`: it is compact and shows roles, names, and links.
-Use `html <target> "<selector>"` for one element, and `eval` to extract data
-in one call:
+## 3. Work with a page
+
+**Read.** Start with `snapshot`: it lists headings, tables, and every control
+with a ref. Refs stay valid until the page navigates. Use `--find` to search
+a long page and `--diff` after an action; `--diff` needs the same options as
+the snapshot before it. Use `eval` to extract data in one
+call:
 
 ```bash
-scripts/cdp eval <target> 'JSON.stringify([...document.querySelectorAll("table tr")].map(r => r.innerText))'
+scripts/browse eval --tab <tab> --expression='[...document.querySelectorAll("table tr")].map(r => r.innerText)'
 ```
 
-Collect everything you need in one `eval`. Indexes such as
-`querySelectorAll(...)[3]` shift when the page changes between calls.
+**Act.** Act on refs from the latest snapshot. `click` and `fill` fail when
+something covers the target and name the element on top: dismiss it, take a
+new snapshot, and retry. Check the result with `snapshot --diff`.
 
-**Act.** Prefer `click` with a stable selector. To enter text, focus the field
-with `click`, then `type`; `type` also works inside cross-origin iframes, where
-`eval` cannot reach. After an action, check the result with `snap` or `eval`.
+**See.** `screenshot --output <file.png>` saves the viewport; add
+`--fullPage` for the whole page. Open the file with the `read` tool. Image
+pixels are CSS pixels, so `click --x=<x> --y=<y>` takes them as they are.
 
-**See.** `shot` saves a PNG of the viewport only; scroll first with
-`eval <target> 'scrollBy(0, innerHeight)'`. Open the file with the `read`
-tool. The image is in device pixels; `clickxy` takes CSS pixels:
-`CSS px = image px / DPR`, with the DPR that `shot` prints.
+**Hand off.** When a page needs the user (a login, 2FA, a captcha, a
+payment), run `handoff` with one plain sentence. The tab shows the message
+and a Continue button, and the command waits until the user clicks it. Then
+take a new snapshot: the page has changed.
 
-**Long lists.** `loadall <target> "button.load-more"` clicks until the button
-is gone.
-
-**Close a tab you opened** with `open`:
-
-```bash
-scripts/cdp eval <target> 'window.close()'
-```
-
-`Target.closeTarget` also works, but it needs the full target ID, not the
-prefix: take it from `scripts/cdp evalraw <target> Target.getTargets '{}'`.
+**Many steps.** `execute --file <script.js>` runs one script with a
+Playwright-style `page`, `snapshot()`, and `handoff()`. Use it when a task
+needs many steps on one page.
 
 ## Set up
 
 Do the browser steps with the user. They need their screen.
 
-### Turn on remote debugging
+### Browser on this machine
 
-In the browser, open `chrome://inspect/#remote-debugging`
-(`brave://inspect/#remote-debugging` in Brave) and turn the switch on. The
-browser then listens on `127.0.0.1:9222`. Check it on that machine:
+1. The user installs the browse extension from the
+   [Chrome Web Store](https://chromewebstore.google.com/detail/mfnicocicmmlkpjnaffgihfjhdgjkdjg).
+2. Run `scripts/browse pair`. It prints a one-time code, valid for 10
+   minutes, and waits for the browser.
+3. The user opens the extension's setup page, clicks **Pair with a code**,
+   and enters the code.
+4. `scripts/browse status` shows the browser as connected.
 
-```bash
-nc -z 127.0.0.1 9222 && echo listening
-```
+The relay listens on `127.0.0.1` only. Do not run `browse install`: it edits
+the configuration files of other agents.
 
-This switch does not answer HTTP endpoints such as `/json/version`. That is
-expected.
+### Browser on another computer
 
-If the agent runs on the same machine as the browser, setup ends here.
+When the agent runs on one computer and the browser on another, the relay
+must accept the extension's connection from the network. Use Tailscale: browse
+does not encrypt this connection.
 
-### Share a desktop browser
-
-When the agent runs on a headless server and the browser on the user's
-desktop, `scripts/cdp-share` on the desktop opens one reverse SSH tunnel to
-the server account and writes `~/.cache/cdp-share/DevToolsActivePort` there.
-Chromium accepts any `/devtools/browser` path, so it does not need the
-browser profile, which macOS hides from SSH sessions.
-
-1. Copy the script to the desktop. From the desktop:
+1. On the agent's computer, open the relay to the network:
 
    ```bash
-   mkdir -p ~/.local/bin
-   scp <agent>@<server>:.pi/agent/git/github.com/joaomj/pi-agent-config/skills/tooling/user-browser/scripts/cdp-share ~/.local/bin/
-   chmod +x ~/.local/bin/cdp-share
+   scripts/browse set hostname 0.0.0.0
    ```
 
-2. Set the default server account in `~/.zshenv` on macOS, or `~/.profile` on
-   Linux. Use `.zshenv`, not `.zprofile`: a `.zprofile` often returns early in
-   non-interactive shells, and then a `cdp-share` started over SSH does not
-   see the setting.
+   browse accepts only `127.0.0.1` or `0.0.0.0`, so it listens on every
+   network. Other computers reach only the extension link; the relay's HTTP
+   API still answers on `127.0.0.1` only.
+
+2. Limit the relay port to Tailscale with the firewall. With `ufw`, the user
+   runs:
 
    ```bash
-   echo 'export CDP_SHARE_TARGET=<agent>@<server>' >> ~/.zshenv
+   sudo ufw allow in on tailscale0 to any port 19988,19990:19997 proto tcp
+   sudo ufw status verbose    # "Default: deny (incoming)" must be set
    ```
 
-3. The desktop must reach the server account over SSH without a prompt.
-   Check it with `ssh <agent>@<server> true`. With Tailscale SSH in "check"
-   mode, open the link it prints.
+   The relay uses port 19988, or the first free port from 19990 to 19997.
 
-4. Share the browser. On the desktop:
+3. Run `scripts/browse pair`. Get the address with `tailscale ip -4`; the
+   address that `pair` prints can be a LAN address.
+4. In the browser on the other computer, the user opens the extension's setup
+   page, chooses **Connect an agent on another computer**, and enters
+   `<tailscale-ip>:<port>` and the code.
+5. `scripts/browse status` shows the browser as connected.
 
-   ```bash
-   cdp-share            # Ctrl-C stops the tunnel
-   ```
-
-   Or start it from another machine, for example from the server itself when
-   it can reach the desktop:
-
-   ```bash
-   ssh <user>@<desktop> '~/.local/bin/cdp-share' &
-   ```
-
-   Stopping that `ssh` stops the tunnel.
-
-5. On the server, `scripts/cdp check` lists the desktop tabs.
-
-While the tunnel is open, every account on the server can connect to
-`127.0.0.1:9222`. The Allow prompt is the only gate, so ask the user to stop
-the tunnel when the task ends.
-
-### A throwaway browser
-
-For anonymous browsing, or when no user browser is available, start a
-headless Chromium with a temporary profile:
-
-```bash
-prof=$(mktemp -d)
-chromium --headless=new --user-data-dir="$prof" --remote-debugging-port=0 about:blank >/dev/null 2>&1 &
-until [ -s "$prof/DevToolsActivePort" ]; do sleep 0.5; done
-export CDP_PORT_FILE="$prof/DevToolsActivePort"
-scripts/cdp open https://example.com
-```
-
-Replace `chromium` with the binary the machine has (on macOS, for example,
-`"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`); add `--no-sandbox` only
-if it does not start without it. Headless browsers do not show the Allow
-prompt. When done, run `scripts/cdp stop`, stop the browser with
-`pkill -f "user-data-dir=$prof"`, and delete `$prof`.
+To stop sharing, run `scripts/browse set hostname 127.0.0.1`. To remove a
+browser, run `scripts/browse pair --revoke <browser>`;
+`scripts/browse pair --list` shows the paired browsers.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Every command times out | Allow prompt not clicked | Ask the user to click Allow |
-| `No target matching prefix` | Tab closed, or prefix from an old list | Run `list` again |
-| `ambiguous` prefix | Prefix too short | Use more characters |
-| `cdp-share: nothing on 127.0.0.1:9222` | Remote debugging off on the desktop | Turn the switch on |
-| `remote port forwarding failed` | An old tunnel still holds the port on the server | Stop the old `cdp-share`, or wait for its connection to time out |
-| `cdp-share` started over SSH ignores `CDP_SHARE_TARGET` | Set in a file that non-interactive shells skip | Move it to `~/.zshenv` |
-| `Operation not permitted` reading the browser profile on macOS | macOS privacy protection for SSH sessions | Not needed: `cdp-share` writes the port file itself |
-| `cdp: Node.js ... not found` | `node` only on the login-shell `PATH` | The wrapper also tries `~/.local/bin/node`; otherwise set `PATH` |
+| `browse: @opencode/browse is missing` | Package dependencies not installed | Reinstall pi-agent-config |
+| A pairing code is refused | It was used, expired after 10 minutes, or was mistyped five times | Run `scripts/browse pair` again |
+| The remote browser never connects | Firewall, wrong address, or the relay still on `127.0.0.1` | Check `scripts/browse status`, the `ufw` rule, and the Tailscale address |
+| `navigate` returns `challenge` | A bot check or block page | Run `handoff` for the user to pass it |
+| A command waits a long time on a hidden tab | The page pauses while hidden | Open the tab with `--keepVisible` |
+| The relay runs an old configuration | It started before a change | `scripts/browse restart` |

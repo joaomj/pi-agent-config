@@ -38,11 +38,11 @@ My rules, prompt templates, skills, and extensions for the
 - **Visibility.** The [Claude usage](extensions/claude-usage/index.ts) extension
   shows the Claude subscription quota in the footer.
 - **Your own browser.** The [`user-browser`](skills/tooling/user-browser/SKILL.md)
-  skill lets the agent read and operate your Chrome or Brave, with your tabs
-  and logins, through the bundled
-  [`pi-chrome-cdp`](https://github.com/pasky/chrome-cdp-skill). When the agent
-  runs on a headless server, `cdp-share` shares your desktop browser over one
-  SSH tunnel.
+  skill lets the agent read and operate your Chrome or Brave, with your
+  logins, through the bundled [browse](https://github.com/anomalyco/browse)
+  relay and its browser extension. The agent works in its own background tabs
+  and hands logins back to you. When the agent runs on another computer, the
+  extension connects to it over Tailscale.
 - **Commands and skills.** [Prompt templates](prompts/) add the on-demand
   pstack commands `/arena`, `/interrogate`, `/swarm`, `/architect`,
   `/figure-it-out`, `/how`, `/why`, `/blast-radius`, `/correct`, `/reframe`,

@@ -2,9 +2,9 @@
 # Install a commit of this package into a scratch Pi directory and check that
 # it loads: every extension path exists, every bundled tool registers, no
 # extension fails, the shared rules reach the model request exactly once, a
-# bash call with a long `timeout` still passes the permission check, and the
+# bash call with a long `timeout` still passes the permission check, the
 # shipped bash policy decides each row of scripts/permission-probes.tsv as
-# expected.
+# expected, and the user-browser skill runs the pinned browse CLI.
 #
 #   scripts/check-package.sh            check HEAD
 #   scripts/check-package.sh <commit>   check another commit
@@ -128,6 +128,12 @@ const missing = require(path.join(dir, "package.json")).pi.extensions.filter((p)
 if (missing.length) { console.error(`check-package.sh: missing extension paths: ${missing.join(", ")}`); process.exit(1); }
 ' "${installed}"
 
+browse_pinned="$(node -p 'require(process.argv[1]).dependencies["@opencode/browse"]' "${installed}/package.json")"
+browse_version="$("${installed}/skills/tooling/user-browser/scripts/browse" version 2>&1)" \
+  || die "scripts/browse failed: ${browse_version}"
+[[ "${browse_version}" == *"${browse_pinned}"* ]] \
+  || die "scripts/browse printed '${browse_version}', expected the pinned @opencode/browse ${browse_pinned}"
+
 policy="${PI_CODING_AGENT_DIR}/extensions/pi-permission-system/config.json"
 git -C "${repo_root}" show "${commit}:permissions/pi-permission-system.json" | cmp -s "${policy}" - \
   || die "a new account did not get the shipped permission policy at ${policy}"
@@ -155,5 +161,5 @@ if (failures.length > 0) {
   console.error(`FAILED\n  ${failures.join("\n  ")}`);
   process.exit(1);
 }
-console.log("OK: extension paths exist, bundled tools registered, no extension errors, shared rules present once, shipped policy in place, long-timeout bash still checked, permission probes match");
+console.log("OK: extension paths exist, bundled tools registered, no extension errors, shared rules present once, shipped policy in place, long-timeout bash still checked, permission probes match, pinned browse CLI runs");
 EOF
