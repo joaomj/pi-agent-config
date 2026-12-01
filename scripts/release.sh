@@ -42,7 +42,7 @@ VERSION
 
 note "Writing ${tag} into the install commands"
 install_docs=(README.md docs/install.md)
-sed -E -i "s#(pi-agent-config@)v[0-9]+\.[0-9]+\.[0-9]+#\1${tag}#g" "${install_docs[@]}"
+perl -pi -e "s#(pi-agent-config@)v[0-9]+\.[0-9]+\.[0-9]+#\${1}${tag}#g" "${install_docs[@]}"
 
 note "Updating CHANGELOG.md"
 bash scripts/update-changelog.sh "${tag}"
