@@ -167,6 +167,11 @@ own relay port, and each browser profile pairs with one relay. Set
 account, for example the login shell profile and
 `~/.config/environment.d/` for systemd user services.
 
+To show the user a dev server you run, bind it to this computer's Tailscale
+IP (`tailscale ip -4`), not `127.0.0.1`, and open `http://<tailscale-ip>:<port>`.
+The browser runs on the other computer, so `localhost` there is not this
+computer.
+
 To stop sharing, run `scripts/browse set hostname 127.0.0.1`. To remove a
 browser, run `scripts/browse pair --revoke <browser>`;
 `scripts/browse pair --list` shows the paired browsers.
