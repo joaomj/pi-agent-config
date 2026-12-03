@@ -137,7 +137,8 @@ does not encrypt this connection.
    network. Other computers reach only the extension link; the relay's HTTP
    API still answers on `127.0.0.1` only.
 
-2. Limit the relay port to Tailscale with the firewall. With `ufw`, the user
+2. If the agent's computer runs a firewall that denies incoming connections,
+   allow the relay port on the Tailscale interface. With `ufw`, the user
    runs:
 
    ```bash
@@ -146,13 +147,25 @@ does not encrypt this connection.
    ```
 
    The relay uses port 19988, or the first free port from 19990 to 19997.
+   A tailnet policy that lists ports must allow the same port.
 
 3. Run `scripts/browse pair`. Get the address with `tailscale ip -4`; the
    address that `pair` prints can be a LAN address.
 4. In the browser on the other computer, the user opens the extension's setup
    page, chooses **Connect an agent on another computer**, and enters
-   `<tailscale-ip>:<port>` and the code.
+   `<tailscale-ip>:<port>` and the code. Use the IP address: a browser with
+   Secure DNS may not resolve MagicDNS names.
 5. `scripts/browse status` shows the browser as connected.
+
+The extension must reach the relay directly. A TCP or HTTP proxy in front of
+it, such as `tailscale serve`, fails the relay's Host check with
+`403 Invalid Host header`.
+
+When agents run as several accounts on one computer, each account needs its
+own relay port, and each browser profile pairs with one relay. Set
+`OPENCODE_BROWSER_PORT` in every environment that starts the agent for that
+account, for example the login shell profile and
+`~/.config/environment.d/` for systemd user services.
 
 To stop sharing, run `scripts/browse set hostname 127.0.0.1`. To remove a
 browser, run `scripts/browse pair --revoke <browser>`;
@@ -164,7 +177,8 @@ browser, run `scripts/browse pair --revoke <browser>`;
 |---|---|---|
 | `browse: @opencode/browse is missing` | Package dependencies not installed | Reinstall pi-agent-config |
 | A pairing code is refused | It was used, expired after 10 minutes, or was mistyped five times | Run `scripts/browse pair` again |
-| The remote browser never connects | Firewall, wrong address, or the relay still on `127.0.0.1` | Check `scripts/browse status`, the `ufw` rule, and the Tailscale address |
+| The remote browser never connects | Firewall, tailnet policy, wrong address, or the relay still on `127.0.0.1` | Check `scripts/browse status`, the `ufw` rule, the tailnet policy, and the Tailscale address |
+| `403 Invalid Host header` from the relay port | A proxy forwards to the relay | Remove the proxy; the extension must connect to the relay directly |
 | `navigate` returns `challenge` | A bot check or block page | Run `handoff` for the user to pass it |
 | A command waits a long time on a hidden tab | The page pauses while hidden | Open the tab with `--keepVisible` |
 | The relay runs an old configuration | It started before a change | `scripts/browse restart` |
