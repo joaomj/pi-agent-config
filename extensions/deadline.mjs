@@ -1,5 +1,5 @@
 // Runs a bash command and stops it after a deadline, like coreutils `timeout -k 5`.
-// bg-bash-timer calls this through Node, which Pi always has, so the deadline
+// foreground-limit calls this through Node, which Pi always has, so the deadline
 // works where GNU `timeout` is missing, such as on macOS.
 //
 //   node deadline.mjs <seconds> <command>

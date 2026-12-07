@@ -9,10 +9,10 @@ My rules, prompt templates, skills, and extensions for the
   verify before it claims, fix root causes, make the smallest change, and ask
   only questions that only you can answer. The `shared-rules` extension adds
   the rules to the system prompt, so none of your files change.
-- **No stuck terminal.** [`bg-bash-timer`](extensions/bg-bash-timer.ts) moves a
-  `bash` command to the background after 20 s, and
-  [`pi-bg-bash`](https://pi.dev/packages/pi-bg-bash) reports when it ends. The
-  agent keeps working instead of waiting.
+- **No stuck terminal.** [`foreground-limit`](extensions/foreground-limit.ts)
+  moves any `bash` or `codemode` call to the background after 20 s, makes
+  `subagent` runs async, and caps `bg_wait` at 20 s. A message reports when the
+  work ends. The agent keeps working instead of waiting.
 - **One copy only.** [`duplicate-guard`](extensions/duplicate-guard.ts) stops
   Pi at startup, with both sources named, when the package is configured twice.
   Two copies register the same tools, and Pi then does not start.

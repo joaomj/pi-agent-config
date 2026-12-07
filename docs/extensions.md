@@ -26,9 +26,10 @@ task, and a message wakes the session when it ends. It also adds
 `background: true` and `waitFor` to `bash`, the `bash_output`, `bash_tasks`,
 and `bash_kill` tools, the `/bg` command, and the `ctrl+shift+b` shortcut.
 
-This package adds [`bg-bash-timer`](../extensions/bg-bash-timer.ts), which sets
-the limit to 20 seconds instead of 120 and applies it also to calls that set
-`timeout`. Change it with `PI_BG_BASH_PROMOTE_MS` (milliseconds) or
+This package adds [`foreground-limit`](../extensions/foreground-limit.ts), which
+sets the limit to 20 seconds instead of 120, applies it also to calls that set
+`timeout` or start with `sleep`, and applies it to `codemode`, `subagent`, and
+`bg_wait` too. Change it with `PI_BG_BASH_PROMOTE_MS` (milliseconds) or
 `/bgtimer <seconds>`. See [Background commands](background-commands.md).
 
 Task logs live under `$XDG_STATE_HOME/pi-bg/`, outside the project.

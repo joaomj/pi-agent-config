@@ -39,7 +39,7 @@
       "extensions/duplicate-guard.ts",
       "extensions/permission-policy.ts",
       "node_modules/@gotgenes/pi-permission-system/src/index.ts",
-      "extensions/bg-bash-timer.ts",
+      "extensions/foreground-limit.ts",
       "extensions/git-no-editor.ts",
       "extensions/shared-rules.ts",
       "extensions/ticket-harness.ts",

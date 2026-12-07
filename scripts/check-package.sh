@@ -114,7 +114,7 @@ EOF
 note "Starting Pi with the package"
 (cd "${work}" && pi --no-session -e "${work}/provider.ts" -e "${work}/probe.ts" --model check/m -p "hi") > "${work}/run.log" 2>&1 || true
 [[ -s "${work}/request.json" ]] || { cat "${work}/run.log" >&2; die "Pi sent no model request"; }
-[[ -e "${work}/canary" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load pi-permission-system before bg-bash-timer in package.json"
+[[ -e "${work}/canary" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load pi-permission-system before foreground-limit in package.json"
 
 [[ -s "${work}/probes.out" ]] || die "the permission probes did not run"
 awk -F'\t' '$1 != $2 { bad = 1; printf "permission probe: expected %s, got %s (rule %s): %s\n", $1, $2, $4, $3 > "/dev/stderr" } END { exit bad }' "${work}/probes.out" \
@@ -148,7 +148,7 @@ const system = request.messages.filter((m) => m.role === "system" || m.role === 
 const tools = (request.tools ?? []).map((t) => t.function?.name ?? t.name);
 const rule = readFileSync(rulesPath, "utf8").split("\n").find((line) => line.startsWith("1. **"));
 const failures = [];
-for (const tool of ["bash", "bash_output", "bash_tasks", "bash_kill", "fffind", "ffgrep", "subagent", "ticket_contract"]) {
+for (const tool of ["bash", "bash_output", "bash_tasks", "bash_kill", "fffind", "ffgrep", "subagent", "ticket_contract", "codemode_kill"]) {
   if (!tools.includes(tool)) failures.push(`tool ${tool} is missing`);
 }
 for (const line of log.split("\n")) {
