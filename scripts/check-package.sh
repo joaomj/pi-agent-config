@@ -39,6 +39,10 @@ export GIT_CONFIG_VALUE_0="https://package.test/"
 note "Installing ${commit:0:7} into a scratch Pi directory"
 pi install "git:package.test/pi-agent-config@${commit}" > "${work}/install.log" 2>&1 \
   || { cat "${work}/install.log" >&2; die "pi install failed"; }
+# The install procedure disables Pi's built-in codemode, which foreground-limit replaces.
+node -e 'const fs = require("fs"), f = process.argv[1], s = JSON.parse(fs.readFileSync(f, "utf8"));
+  s.extensions = [...(s.extensions ?? []), "-builtin:codemode"]; fs.writeFileSync(f, JSON.stringify(s, null, 2));' \
+  "${PI_CODING_AGENT_DIR}/settings.json"
 
 # A local server stands in for the model provider and records the first
 # request. Its first reply asks for `rm <canary>` with a long timeout, which
@@ -152,7 +156,7 @@ for (const tool of ["bash", "bash_output", "bash_tasks", "bash_kill", "fffind", 
   if (!tools.includes(tool)) failures.push(`tool ${tool} is missing`);
 }
 for (const line of log.split("\n")) {
-  if (/Failed to load extension|conflicts with/.test(line)) failures.push(line.trim());
+  if (/Failed to load extension|conflicts with|was not loaded/.test(line)) failures.push(line.trim());
 }
 const copies = system.split(rule).length - 1;
 if (copies !== 1) failures.push(`the shared rules appear ${copies} times in the system prompt, expected 1`);
