@@ -32,37 +32,27 @@ the same tool.
 
    The last line reads `Installed git:github.com/joaomj/pi-agent-config@v0.13.0`.
 
-2. Turn off Pi's built-in `codemode` extension. The package registers its own
-   `codemode`, which moves slow scripts to the background, and Pi warns at
-   every start while both are enabled:
-
-   ```bash
-   node -e 'const fs = require("fs"), f = require("os").homedir() + "/.pi/agent/settings.json";
-     const s = JSON.parse(fs.readFileSync(f, "utf8"));
-     s.extensions = [...new Set([...(s.extensions ?? []), "-builtin:codemode"])];
-     fs.writeFileSync(f, JSON.stringify(s, null, 2) + "\n");'
-   ```
-
-   A second run changes nothing.
-
-3. Check that every extension loads:
+2. Check that every extension loads:
 
    ```bash
    pi --help 2>&1 | grep -E 'Failed to load|conflicts with|was not loaded|--fff-mode'
    ```
 
    The output is exactly one line: the one with `--fff-mode`. A
-   `Failed to load` or `conflicts with` line names the extension to fix. A
-   `was not loaded` line means step 2 was skipped. When
+   `Failed to load` or `conflicts with` line names the extension to fix. On
+   the first start the package turns off Pi's built-in `codemode`, which its
+   own `codemode` replaces, so that start can also print a `was not loaded`
+   line for `builtin:codemode`; run the command again, and the line is gone.
+   When
    one line says `pi-agent-config is configured more than once`, `pi list`
    has two entries for this package and one of them is stale: keep the one
    you update, and remove the other with `pi remove <source>`.
 
-4. Ask the user whether they want the
+3. Ask the user whether they want the
    [Claude subscription transport](add-ons.md#claude-subscription-transport).
    It is not required.
 
-5. Restart Pi. Running sessions do not load the package.
+4. Restart Pi. Running sessions do not load the package.
 
 ## Upgrade from an older version
 
@@ -104,7 +94,7 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
 
 3. Run `pi list` again. None of the packages removed in step 2 appear.
 
-4. Install the package and turn off the built-in codemode as in [New install](#new-install) steps 1 and 2.
+4. Install the package as in [New install](#new-install) step 1.
 
 5. Clean up `~/.pi/agent/AGENTS.md`. Look for the block that `install.sh`
    added:
@@ -147,7 +137,7 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
 
    Run the listing again. It prints only the copies the user kept.
 
-8. Verify as in [New install](#new-install) step 3.
+8. Verify as in [New install](#new-install) step 2.
 
 9. Restart Pi.
 

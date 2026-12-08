@@ -39,10 +39,12 @@ export GIT_CONFIG_VALUE_0="https://package.test/"
 note "Installing ${commit:0:7} into a scratch Pi directory"
 pi install "git:package.test/pi-agent-config@${commit}" > "${work}/install.log" 2>&1 \
   || { cat "${work}/install.log" >&2; die "pi install failed"; }
-# The install procedure disables Pi's built-in codemode, which foreground-limit replaces.
-node -e 'const fs = require("fs"), f = process.argv[1], s = JSON.parse(fs.readFileSync(f, "utf8"));
-  s.extensions = [...(s.extensions ?? []), "-builtin:codemode"]; fs.writeFileSync(f, JSON.stringify(s, null, 2));' \
-  "${PI_CODING_AGENT_DIR}/settings.json"
+# The first start turns off Pi's built-in codemode, which foreground-limit
+# replaces; later starts, including the run below, must not warn about it.
+for _ in 1 2; do (cd "${work}" && pi --help) > "${work}/first-start.log" 2>&1 || true; done
+entries="$(node -p '(require(process.argv[1]).extensions ?? []).filter((e) => e === "-builtin:codemode").length' \
+  "${PI_CODING_AGENT_DIR}/settings.json")"
+[[ "${entries}" == 1 ]] || { cat "${work}/first-start.log" >&2; die "settings.json has ${entries} '-builtin:codemode' entries after two starts, expected 1"; }
 
 # A local server stands in for the model provider and records the first
 # request. Its first reply asks for `rm <canary>` with a long timeout, which

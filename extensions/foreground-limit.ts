@@ -10,16 +10,17 @@
  *   command (`deadline.mjs`, run by Node) and puts `:;` before `sleep`. The
  *   call keeps its deadline and still moves to the background.
  * - `codemode`: this extension registers the codemode tool itself, wrapped.
- *   Pi loads its built-in copy after package extensions, and the first
- *   registration of a name wins. A script still running at the limit keeps
- *   running as task `cm-N`, and `codemode_kill` stops it.
+ *   Pi then skips its built-in copy and warns at every start while that copy
+ *   is enabled, so this extension adds `-builtin:codemode` to the user's
+ *   settings once. A script still running at the limit keeps running as task
+ *   `cm-N`, and `codemode_kill` stops it.
  * - `subagent` (pi-subagents): a run is always async, so the call returns at
  *   once and pi-subagents reports the end.
  * - `bg_wait` (pi-subagents): a wait lasts at most the limit.
  *
- * In a subagent child (`PI_SUBAGENT_CHILD=1`) codemode stays in the
- * foreground: the child ends with its run, and a script still running would be
- * lost. Time spent waiting on a permission dialog is not limited; the call has
+ * In a subagent child (`PI_SUBAGENT_CHILD=1`) codemode is registered unwrapped
+ * and stays in the foreground: the child ends with its run, and a script still
+ * running would be lost. Time spent waiting on a permission dialog is not limited; the call has
  * not started yet.
  *
  * pi-bg-bash still writes "120 s" into the bash tool description, so a prompt
@@ -32,6 +33,8 @@ import {
   type AgentToolResult,
   createCodemodeExtension,
   type ExtensionAPI,
+  getAgentDir,
+  SettingsManager,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -40,6 +43,38 @@ const VARIABLE = "PI_BG_BASH_PROMOTE_MS";
 const DEFAULT_SECONDS = 20;
 const RULE_START = "A tool call still running after";
 const MESSAGE_TYPE = "background-codemode";
+const BUILTIN_CODEMODE = "builtin:codemode";
+
+/**
+ * Adds `-builtin:codemode` to the user's settings unless it is there, and
+ * returns a notice for the user, or nothing when no change was needed. A
+ * second run changes nothing.
+ */
+async function disableBuiltinCodemode(): Promise<{ level: "info" | "error"; text: string } | undefined> {
+  const settings = SettingsManager.create(process.cwd(), getAgentDir(), { projectTrusted: false });
+  const paths = settings.getGlobalSettings().extensions ?? [];
+  if (paths.includes(`-${BUILTIN_CODEMODE}`)) return undefined;
+  const fix = `add "-${BUILTIN_CODEMODE}" to "extensions" in ${join(getAgentDir(), "settings.json")}`;
+  const failed = (errors: { error: Error }[]) => ({
+    level: "error" as const,
+    text:
+      `foreground-limit could not turn off Pi's built-in codemode (${errors.map((e) => e.error.message).join("; ")}). ` +
+      `Pi warns at every start until you ${fix}.`,
+  });
+  const loadErrors = settings.drainErrors();
+  if (loadErrors.length > 0) return failed(loadErrors);
+  // `+builtin:codemode` would load the built-in again, so this entry replaces any other one.
+  settings.setExtensionPaths([...paths.filter((path) => path.replace(/^[+-]/, "") !== BUILTIN_CODEMODE), `-${BUILTIN_CODEMODE}`]);
+  await settings.flush();
+  const writeErrors = settings.drainErrors();
+  if (writeErrors.length > 0) return failed(writeErrors);
+  return {
+    level: "info",
+    text:
+      "foreground-limit turned off Pi's built-in codemode in your settings; this package's codemode replaces it. " +
+      "Restart Pi to clear the built-in:codemode warning.",
+  };
+}
 
 function readStartupSeconds(): { seconds: number; error?: string } {
   const raw = process.env[VARIABLE];
@@ -150,7 +185,20 @@ export default function (pi: ExtensionAPI) {
     };
   }
 
-  if (!inChild) {
+  const disabling = disableBuiltinCodemode().catch((error: unknown) => ({
+    level: "error" as const,
+    text: `foreground-limit could not turn off Pi's built-in codemode: ${error instanceof Error ? error.message : String(error)}`,
+  }));
+  let noticeShown = false;
+  pi.on("session_start", async (_event, ctx) => {
+    const notice = await disabling;
+    if (notice && !noticeShown) ctx.ui.notify(notice.text, notice.level);
+    noticeShown = true;
+  });
+
+  if (inChild) {
+    createCodemodeExtension()(pi);
+  } else {
     // Run Pi's codemode extension against a `pi` whose registerTool wraps the tool.
     const wrapping = new Proxy(pi, {
       get(target, key) {

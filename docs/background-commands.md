@@ -30,15 +30,19 @@ command. This also covers `waitFor` with a `timeout`.
 
 ## How codemode is moved
 
-Pi loads its built-in `codemode` extension after package extensions, and the
-first registration of a tool name wins. `foreground-limit` registers the same
-tool through `createCodemodeExtension()` and wraps its `execute`. At the limit
+`foreground-limit` registers the `codemode` tool through
+`createCodemodeExtension()` and wraps its `execute`. Pi then skips its built-in
+`codemode` extension and warns at every start while that extension is enabled,
+so `foreground-limit` adds `-builtin:codemode` to `extensions` in the user's
+`settings.json` once, through Pi's `SettingsManager`. The start that makes the
+change still shows the warning; later starts do not. At the limit
 the call returns a task id; the script keeps its own abort signal, so Esc no
 longer stops it. Its result arrives as a message. Ending the session stops
 every background script.
 
-In a subagent child (`PI_SUBAGENT_CHILD=1`) codemode stays in the foreground,
-because the child ends with its run and a script still running would be lost.
+In a subagent child (`PI_SUBAGENT_CHILD=1`) `foreground-limit` registers
+`codemode` unwrapped, so it stays in the foreground, because the child ends
+with its run and a script still running would be lost.
 
 ## Change the limit
 

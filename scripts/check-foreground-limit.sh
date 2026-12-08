@@ -138,3 +138,17 @@ plain 3 | grep -qF 'ARGS {"action":"status","id":"r1"}' || die "subagent: a mana
 plain 4 | grep -qF '"timeoutMs":2000' || die "bg_wait: a wait without timeoutMs was not capped"
 plain 5 | grep -qF '"timeoutMs":2000' || die "bg_wait: a long timeoutMs was not capped"
 echo "OK: subagent runs are async, and bg_wait waits at most the limit"
+
+# 5. The built-in codemode is turned off once, so Pi stops warning about it.
+entries="$(node -p '(require(process.argv[1]).extensions ?? []).filter((e) => e === "-builtin:codemode").length' \
+  "${PI_CODING_AGENT_DIR}/settings.json")"
+[[ "${entries}" == 1 ]] || die "settings: expected one '-builtin:codemode' entry after several runs, got ${entries}"
+echo "OK: the user's settings turn off the built-in codemode, with one entry after several runs"
+
+# 6. A subagent child still has codemode, in the foreground.
+PI_SUBAGENT_CHILD=1 run "[$(codemode 'const a = await tools.bash({ command: "sleep 3; echo CHILD" }); return a.output;'),
+  {\"text\":\"Done.\"}]" codemode,bash
+[[ ${requests} -eq 2 ]] || { cat "${work}/run.log" >&2; die "child codemode: expected 2 model requests, got ${requests}"; }
+nth 2 | grep -q 'CHILD' || die "child codemode: the script's result did not come back in the call"
+nth 2 | grep -q 'moved to the background' && die "child codemode: the call moved to the background"
+echo "OK: a subagent child keeps codemode in the foreground"
