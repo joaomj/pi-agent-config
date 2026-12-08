@@ -2,6 +2,17 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.14.0] - 2026-12-08
+
+### Changed
+
+- Turn off Pi's built-in codemode from foreground-limit
+- Disable Pi's built-in codemode during install
+- Move slow codemode, subagent, and bg_wait calls to the background after 20 seconds
+- Add Jane Street's socratic-tutor skill
+- Explain how to show the user a dev server from a remote agent
+- Document browse relays behind a firewall, a proxy, and several accounts
+
 ## [v0.13.0] - 2026-12-01
 
 ### Changed
