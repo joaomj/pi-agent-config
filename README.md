@@ -49,7 +49,8 @@ My rules, prompt templates, skills, and extensions for the
   [Skills](skills/) cover the pstack ticket flow, review of a change
   against its ticket, technical writing, verification skills, benchmark
   vetting, self-improvement from session logs and repository history, Proton
-  Pass credentials, your own browser, and Socratic tutoring
+  Pass credentials, your own browser, chat messages in your own voice
+  ([`chat-prose`](skills/writing/chat-prose/SKILL.md)), and Socratic tutoring
   ([`socratic-tutor`](skills/janestreet/socratic-tutor/SKILL.md), from Jane
   Street).
 
