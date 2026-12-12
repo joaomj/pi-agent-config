@@ -33,6 +33,12 @@ My rules, prompt templates, skills, and extensions for the
   [`pi-subagents`](https://www.npmjs.com/package/pi-subagents) runs child
   sessions for `/how` and `/swarm`, under the same
   checks.
+- **Secrets the agent never sees.** With
+  [`proton-pass-placeholders`](extensions/proton-pass-placeholders.ts), the
+  agent writes `{{pass://Vault/Item/field}}` in a command. The value comes from
+  Proton Pass when the command runs and is hidden in the output. The agent
+  cannot call `pass-cli` itself, so it cannot browse the vault. See the
+  [`proton-pass`](skills/tooling/proton-pass/SKILL.md) skill.
 - **Fast search.** [`@ff-labs/pi-fff`](https://www.npmjs.com/package/@ff-labs/pi-fff)
   adds indexed file and content search.
 - **Visibility.** The [Claude usage](extensions/claude-usage/index.ts) extension
