@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# Cut a release: set the version, update the changelog, commit, sign the tag,
-# push, and publish.
+# Cut a release: review everything since the last release, then set the
+# version, update the changelog, commit, sign the tag, push, and publish.
 #
 #   scripts/release.sh v0.5.0
+#   scripts/release.sh --no-review v0.5.0   # release despite a blocked review
+#
+# The review runs in .github/workflows/release-review.yml on the pushed commit,
+# before anything changes here. A blocked review stops the release with nothing
+# committed, tagged, or pushed.
 set -euo pipefail
 
-usage() { printf 'Usage: %s vMAJOR.MINOR.PATCH\n' "$0" >&2; exit 2; }
+usage() { printf 'Usage: %s [--no-review] vMAJOR.MINOR.PATCH\n' "$0" >&2; exit 2; }
+review=1
+if [[ "${1:-}" == --no-review ]]; then review=0; shift; fi
 tag="${1:-}"
 [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
 version="${tag#v}"
@@ -27,6 +34,29 @@ default_branch="${default_branch:-main}"
 
 git merge-base --is-ancestor "origin/${default_branch}" HEAD \
   || die "origin/${default_branch} has commits you do not have; pull first"
+head="$(git rev-parse HEAD)"
+[[ "${head}" == "$(git rev-parse "origin/${default_branch}")" ]] \
+  || die "HEAD has commits origin/${default_branch} lacks; the release review reads the pushed commit, so merge them first"
+
+if (( review )); then
+  note "Reviewing everything since the last release"
+  started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  gh workflow run release-review.yml --ref "${default_branch}" -f head="${head}" >/dev/null
+  run_id=""
+  for _ in $(seq 1 30); do
+    run_id="$(gh run list --workflow release-review.yml --event workflow_dispatch --limit 1 \
+      --json databaseId,createdAt --jq ".[0] | select(.createdAt >= \"${started}\") | .databaseId" 2>/dev/null || true)"
+    [[ -n "${run_id}" ]] && break
+    sleep 2
+  done
+  [[ -n "${run_id}" ]] || die "the release review did not start; nothing changed"
+  if ! gh run watch "${run_id}" --exit-status >/dev/null 2>&1; then
+    die "the release review blocked ${tag}; nothing changed. Report: gh run view ${run_id} --web"
+  fi
+  note "Release review passed: gh run view ${run_id} --web"
+else
+  note "Skipping the release review (--no-review)"
+fi
 
 note "Setting package.json to ${version}"
 python3 - "${version}" <<'VERSION'
