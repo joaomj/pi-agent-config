@@ -40,12 +40,14 @@ head="$(git rev-parse HEAD)"
 
 if (( review )); then
   note "Reviewing everything since the last release"
-  started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # Watch the run this dispatch created: a run on this commit that did not
+  # exist before it. Matching on time alone could pick up another run.
+  before="$(gh run list --workflow release-review.yml --limit 100 --json databaseId --jq '[.[].databaseId]')"
   gh workflow run release-review.yml --ref "${default_branch}" -f head="${head}" >/dev/null
   run_id=""
   for _ in $(seq 1 30); do
-    run_id="$(gh run list --workflow release-review.yml --event workflow_dispatch --limit 1 \
-      --json databaseId,createdAt --jq ".[0] | select(.createdAt >= \"${started}\") | .databaseId" 2>/dev/null || true)"
+    run_id="$(gh run list --workflow release-review.yml --event workflow_dispatch --limit 20 \
+      --json databaseId,headSha --jq "map(select(.headSha == \"${head}\" and (.databaseId as \$id | ${before} | any(. == \$id) | not))) | last | .databaseId // empty" 2>/dev/null || true)"
     [[ -n "${run_id}" ]] && break
     sleep 2
   done
