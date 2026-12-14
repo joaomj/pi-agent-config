@@ -18,10 +18,20 @@ Run it after any change to `package.json` or `extensions/`.
 
 ## Release
 
-`scripts/release.sh vX.Y.Z` sets the version, writes the new tag into the
-install commands in `README.md` and `docs/install.md`, regenerates
+`scripts/release.sh vX.Y.Z` first runs the release review: it dispatches
+`.github/workflows/release-review.yml`, which reviews every change since the
+last release with the shared reviewer in `joaomj/github-ci`, and waits for it.
+`HEAD` must equal `origin/main`, because the review reads the pushed commit. A
+blocked review stops the release before anything changes; the report is in the
+run's job summary, and the script prints the command that opens it.
+
+After the review passes, the script sets the version, writes the new tag into
+the install commands in `README.md` and `docs/install.md`, regenerates
 `CHANGELOG.md`, runs the package check, commits, signs the tag, and publishes
 the release.
+
+To release despite a blocked review, after you read its findings, run
+`scripts/release.sh --no-review vX.Y.Z`.
 
 ## Reference
 

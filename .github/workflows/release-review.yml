@@ -1,0 +1,24 @@
+name: Release review
+
+# Reviews everything a release will ship before it exists. scripts/release.sh
+# dispatches this with the commit to release and stops when it fails.
+
+on:
+  workflow_dispatch:
+    inputs:
+      head:
+        description: Commit to release
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-review:
+    uses: joaomj/github-ci/.github/workflows/release-review.yml@v1
+    with:
+      ci-ref: v1
+      head: ${{ inputs.head }}
+    secrets:
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
