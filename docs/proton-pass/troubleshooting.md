@@ -75,5 +75,5 @@ path is `fs`. Treat that as a security decision for the operator, not a default.
 3. For agent work, run `pass-cli agent monitor <name>` as the owner and confirm
    the access appears with the expected reason.
 
-Documentation errors are listed in `SKILL.md`. When the documentation and the
+Documentation errors are listed in the [proton-pass skill](../../skills/tooling/proton-pass/SKILL.md). When the documentation and the
 installed CLI disagree, trust `pass-cli <command> --help`.
