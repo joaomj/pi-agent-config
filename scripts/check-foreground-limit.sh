@@ -8,7 +8,8 @@
 # 2. codemode_kill stops such a script: its pending tool call never finishes,
 #    and no completion message arrives.
 # 3. bash moves to the background with `sleep`, and with `waitFor` plus a long
-#    `timeout`.
+#    `timeout`. Its tool description gives the real limit, not pi-bg-bash's
+#    120 s default.
 # 4. subagent runs are forced async, and bg_wait waits at most the limit.
 #
 #   scripts/check-foreground-limit.sh
@@ -121,10 +122,13 @@ echo "OK: codemode_kill stops a background script, and it sends no completion me
 bg_bash="${repo_root}/node_modules/pi-bg-bash/src/index.ts"
 run '[{"tool":"bash","args":{"command":"sleep 6"}},
   {"tool":"bash","args":{"command":"sleep 6; echo ready","waitFor":"never printed","timeout":60}},
-  {"text":"Done."}]' bash,bash_output "${bg_bash}"
+  {"text":"Done."}]' bash,bash_output,codemode "${bg_bash}"
 [[ $(grep -c 'moved to the background' "${work}/requests.jsonl") -ge 2 ]] \
   || { nth 2 | head -c 2000 >&2; die "bash: sleep or waitFor did not move to the background"; }
-echo "OK: bash moves to the background with sleep, and with waitFor plus a long timeout"
+nth 1 | grep -q 'still running after 2 s moves to the background on its own' \
+  || die "bash: the tool description does not give the real limit"
+nth 1 | grep -q 'after 120 s' && die "bash: the tool description still gives pi-bg-bash's 120 s default"
+echo "OK: bash moves to the background with sleep, and with waitFor plus a long timeout, and its description gives the real limit"
 
 # 4. subagent and bg_wait.
 run '[{"tool":"subagent","args":{"agent":"worker","task":"t","async":false}},

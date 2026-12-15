@@ -18,13 +18,16 @@
  *   once and pi-subagents reports the end.
  * - `bg_wait` (pi-subagents): a wait lasts at most the limit.
  *
- * In a subagent child (`PI_SUBAGENT_CHILD=1`) codemode is registered unwrapped
+ * In a subagent child (`PI_SUBAGENT_CHILD=1`) codemode is not backgrounded
  * and stays in the foreground: the child ends with its run, and a script still
  * running would be lost. Time spent waiting on a permission dialog is not limited; the call has
  * not started yet.
  *
- * pi-bg-bash still writes "120 s" into the bash tool description, so a prompt
- * rule tells the model the real limit.
+ * pi-bg-bash writes its own 120 s default into the bash tool description, so
+ * the codemode tool, which this extension registers, rewrites that sentence
+ * with the real limit through its `prepareLoadout` hook. Pi runs that hook
+ * when the active tools change, so after `/bgtimer` the description catches up
+ * at the next change. A prompt rule states the limit for the other tools.
  */
 
 import { dirname, join } from "node:path";
@@ -44,6 +47,8 @@ const DEFAULT_SECONDS = 20;
 const RULE_START = "A tool call still running after";
 const MESSAGE_TYPE = "background-codemode";
 const BUILTIN_CODEMODE = "builtin:codemode";
+const BG_BASH_SENTENCE =
+  /A foreground command with no `timeout` still running after \d+ s \(unless it starts with `sleep`\) moves to the background on its own\./;
 
 /**
  * Adds `-builtin:codemode` to the user's settings unless it is there, and
@@ -196,22 +201,38 @@ export default function (pi: ExtensionAPI) {
     noticeShown = true;
   });
 
-  if (inChild) {
-    createCodemodeExtension()(pi);
-  } else {
-    // Run Pi's codemode extension against a `pi` whose registerTool wraps the tool.
-    const wrapping = new Proxy(pi, {
-      get(target, key) {
-        if (key === "registerTool") {
-          return (tool: ToolDefinition<any, any>) =>
-            target.registerTool(tool.name === "codemode" ? backgrounding(tool) : tool);
-        }
-        const value = Reflect.get(target, key);
-        return typeof value === "function" ? value.bind(target) : value;
+  /** `definition` whose loadout also gives the bash tool description the real limit. */
+  function describingLimit<T extends ToolDefinition<any, any>>(definition: T): T {
+    return {
+      ...definition,
+      prepareLoadout(loadout) {
+        const changes = definition.prepareLoadout?.(loadout);
+        const bash = changes?.descriptions?.bash ?? loadout.declared.find((tool) => tool.name === "bash")?.description;
+        if (!bash || !BG_BASH_SENTENCE.test(bash)) return changes;
+        const sentence =
+          `A foreground command still running after ${seconds} s moves to the background on its own, ` +
+          "even with `timeout` or a leading `sleep`; the timeout still ends it.";
+        return { ...changes, descriptions: { ...changes?.descriptions, bash: bash.replace(BG_BASH_SENTENCE, sentence) } };
       },
-    });
-    createCodemodeExtension()(wrapping);
+    };
+  }
 
+  // Run Pi's codemode extension against a `pi` whose registerTool wraps the tool.
+  const wrapping = new Proxy(pi, {
+    get(target, key) {
+      if (key === "registerTool") {
+        return (tool: ToolDefinition<any, any>) =>
+          target.registerTool(
+            tool.name !== "codemode" ? tool : inChild ? describingLimit(tool) : describingLimit(backgrounding(tool)),
+          );
+      }
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  createCodemodeExtension()(wrapping);
+
+  if (!inChild) {
     pi.registerTool({
       name: "codemode_kill",
       label: "Codemode kill",
@@ -267,10 +288,9 @@ export default function (pi: ExtensionAPI) {
     // A changed limit must replace the earlier rule, not sit next to it.
     options.promptGuidelines = options.promptGuidelines.filter((rule) => !rule.startsWith(RULE_START));
     options.promptGuidelines.push(
-      `${RULE_START} ${seconds} s moves to the background: bash (even with \`timeout\`, \`waitFor\`, or \`sleep\`; ` +
-        "the timeout still ends it) and codemode. `subagent` runs are always async, and `bg_wait` waits at most " +
-        `${seconds} s. This limit replaces the 120 s in the bash tool description. When a call returns a task id, ` +
-        "end your turn if nothing else is left; the completion message starts the next one.",
+      `${RULE_START} ${seconds} s moves to the background: bash and codemode. \`subagent\` runs are always ` +
+        `async, and \`bg_wait\` waits at most ${seconds} s. When a call returns a task id, end your turn if nothing ` +
+        "else is left; the completion message starts the next one.",
     );
   });
 
