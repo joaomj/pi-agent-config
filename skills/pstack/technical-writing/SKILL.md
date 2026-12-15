@@ -1,6 +1,6 @@
 ---
 name: technical-writing
-description: "Layered technical-writing standard: Diátaxis structure, Google developer style sentences, STE instruction rules, Global English syntax. Use when writing or reviewing docs, RFCs, readmes, PR descriptions, or commit messages; not for chat."
+description: "Layered technical-writing standard: Diátaxis structure, Google developer style sentences, STE instruction rules, Global English syntax. Use when writing or reviewing docs, RFCs, or READMEs; not for commit messages, PR descriptions, or chat."
 ---
 
 # Technical writing
@@ -75,6 +75,5 @@ One document, one mode. Don't mix modes. Split and link instead.
   - Chatbot phrases, praise openers, and generic conclusions.
   - More than one hedge. Use "may".
   - Decorative emojis, curly quotes, bold on every proper noun, and a bold label that restates its line.
-- PR descriptions and commit messages are writing too. Every layer except Diátaxis applies to them. A PR body is a briefing that a reviewer can read in under a minute. Do not paste swarm logs, SHA lists, or metric tables. Link them.
 - Product UI strings are not documentation. Use your product's copy guidelines for those.
 - Write real paths. Make every count or tree claim true at the commit that lands it, and include the command that regenerates it.

@@ -27,22 +27,22 @@ The run ends when the PR is open. CI, review, and the merge are yours.
 
 After Gate A, the `ticket-harness` extension holds the approved contract. It
 keeps the contract in the system prompt, and before the agent stops it runs
-the done command in the worktree and checks that tracked files are
-committed. When either fails, the agent continues, at most twice per message
-from you. The harness runs the done command only when the permission policy
+the done command in the worktree, checks that tracked files are committed,
+and checks that no line the branch adds names a tracker key such as
+`PROJ-123`. When any of these fails, the agent continues, at most twice per
+message from you. The harness runs the done command only when the permission policy
 allows it without a prompt; otherwise it tells the agent to run it.
 `scripts/check-ticket-harness.sh` tests this.
 
 Before Gate B, one `reviewer` subagent reads the diff with no memory of
 writing it. The agent fixes or disproves each finding before it opens the PR.
 
-Between gates the agent makes every choice it can undo, logs it, and lists it
-at the next gate. Answer several numbered questions in one line,
+Between gates the agent makes every choice it can undo, gives its reason in
+the commit message, and lists it at the next gate. Answer several numbered questions in one line,
 such as `1 yes, 2 B`.
 
-The decision log for a ticket is at `~/.pi/agent/pstack/logs/<KEY>.tsv`. View
-it with `column -s$'\t' -t <file>`. To resume a ticket in a new session, run
-`/skill:ticket <KEY>` again; the agent continues from the log.
+To resume a ticket in a new session, run `/skill:ticket <KEY>` again; the
+agent continues from the ticket's branch and PR.
 
 ## Other commands
 
@@ -52,18 +52,8 @@ it with `column -s$'\t' -t <file>`. To resume a ticket in a new session, run
 | `/skill:show-me-your-work` | Keep a decision log for other long work |
 | `/skill:create-verification-skill` | Generate a skill that drives a repository's app and saves evidence |
 | `/skill:maintain-verification-skill` | Check that such a skill still matches the app |
-| `/skill:benchmark-checklist` | Vet a performance number before you report or act on it. The agent also loads it on its own when it measures one |
 | `/skill:improve-me [reflect \| repo]` | Turn repeated mistakes into checks, scripts, or rule edits. With no argument, from the last 14 days of sessions; `reflect`, from this session; `repo`, from this repository's history, committing the fixes on a new branch |
-| `/no-comments [scope]` | Delete comments the code does not need, through a `comment-sicko` subagent, and fix what they covered for |
-| `/how <question>` | Explain a subsystem, through a read-only scout |
-| `/why <target>` | Explain why code is the way it is, from commits and PRs |
-| `/architect <change>` | Two sketched shapes and a pick, before code |
-| `/swarm <task>` | Independent slices to parallel subagents |
-| `/figure-it-out <task>` | Design and run an auditable workflow for a large task |
 | `/bro` | Restate the last reply in plain words |
-
-`/swarm` costs one full agent run per worker. Use it on request, not by
-default.
 
 ## Where client data lives
 
@@ -86,14 +76,13 @@ for a client:
 
 ## Subagents
 
-The package ships two agents. `scout` replaces the `pi-subagents` built-in of
+The package ships one agent. `scout` replaces the `pi-subagents` built-in of
 that name. It can only read: its tools are `read`, `grep`, `find`, and `ls`.
 It runs in the background and loads your extensions, so it can use the same
-model providers as your session. `comment-sicko` serves `/no-comments`: it
-edits comments only, and the parent session checks its diff.
+model providers as your session.
 
-Writing subagents, such as the `worker` slices of `/swarm`, also load your
-permission extension. A child forwards its permission prompts to your
+Writing subagents, such as the built-in `worker`, also load your permission
+extension. A child forwards its permission prompts to your
 interactive session; in print mode they are denied.
 
 The package sets no subagent models. A subagent uses your session's model

@@ -22,8 +22,8 @@ My rules, prompt templates, skills, and extensions for the
 - **Ticket to PR with two decisions.** `/skill:ticket <ticket>` carries a
   ticket from any tracker, a file, or pasted text through contract, code, and
   an open PR. CI, review, and merge stay with you. You decide at two gates; between them the agent decides what it can undo and
-  logs why. The `ticket-harness` extension keeps the agent working until the
-  contract's done check passes, and a fresh `reviewer` subagent checks the
+  gives its reasons in the commits. The `ticket-harness` extension keeps the
+  agent working until the contract's done check passes, and a fresh `reviewer` subagent checks the
   diff before the PR. See [The pstack workflow](docs/pstack.md).
 - **Permission checks.**
   [`@gotgenes/pi-permission-system`](https://www.npmjs.com/package/@gotgenes/pi-permission-system)
@@ -31,8 +31,7 @@ My rules, prompt templates, skills, and extensions for the
   package keeps the policy current: it blocks credential reads and asks before
   pushes, PR and issue writes, and Atlassian and Slack writes.
   [`pi-subagents`](https://www.npmjs.com/package/pi-subagents) runs child
-  sessions for `/how` and `/swarm`, under the same
-  checks.
+  sessions under the same checks.
 - **Secrets the agent never sees.** With
   [`proton-pass-placeholders`](extensions/proton-pass-placeholders.ts), the
   agent writes `{{pass://Vault/Item/field}}` in a command. The value comes from
@@ -49,16 +48,12 @@ My rules, prompt templates, skills, and extensions for the
   relay and its browser extension. The agent works in its own background tabs
   and hands logins back to you. When the agent runs on another computer, the
   extension connects to it over Tailscale.
-- **Commands and skills.** [Prompt templates](prompts/) add the on-demand
-  pstack commands `/swarm`, `/architect`, `/figure-it-out`, `/how`, `/why`,
-  `/no-comments`, and `/bro`, plus `/architecture-diagram`.
-  [Skills](skills/) cover the pstack ticket flow, review of a change
-  against its ticket, technical writing, verification skills, benchmark
-  vetting, self-improvement from session logs and repository history, Proton
-  Pass credentials, your own browser, chat messages in your own voice
-  ([`chat-prose`](skills/writing/chat-prose/SKILL.md)), and Socratic tutoring
-  ([`socratic-tutor`](skills/janestreet/socratic-tutor/SKILL.md), from Jane
-  Street).
+- **Commands and skills.** The [`/bro`](prompts/bro.md) command restates
+  the last reply in plain words. [Skills](skills/) cover the pstack ticket
+  flow, review of a change against its ticket, technical writing,
+  verification skills, self-improvement from session logs and repository
+  history, Proton Pass credentials, your own browser, and chat messages in
+  your own voice ([`chat-prose`](skills/writing/chat-prose/SKILL.md)).
 
 The package does not change your providers, models, or MCP servers. It does
 write your permission policy: the [shipped rules](permissions/pi-permission-system.json)
