@@ -9,7 +9,9 @@
   "promptFieldMaxWidth": 400,
   "reviewLogFieldMaxWidth": 1000,
   "piInfrastructureReadPaths": [],
-  "authorizerChain": [],
+  "authorizerChain": [
+    "ticket-worktree"
+  ],
   "permission": {
     "*": "allow",
     "path": {

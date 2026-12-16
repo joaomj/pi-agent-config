@@ -16,12 +16,29 @@
  * without a prompt, because a command run here does not pass the bash
  * permission gate. Otherwise the agent is told to run it with `bash`.
  *
+ * While a contract holds, the run works without the operator:
+ *
+ * - `ask_user` is blocked; the agent picks, says why in the commit, and lists
+ *   the pick at the next gate.
+ * - Each run, from the operator's message, has a time budget (25 min, or
+ *   PI_TICKET_BUDGET_MINUTES). Every tool result shows the minutes used; once
+ *   the budget is spent, tool calls are blocked and the run ends with a
+ *   catch-up instead of a done-check continuation.
+ * - A bash command that failed with the same output LOOP_LIMIT times in a row
+ *   is blocked from running again unchanged.
+ * - The `ticket-worktree` permission link allows the routine commands in
+ *   ROUTINE when this session runs in the contract's worktree, and for `rm`
+ *   and `chmod` only when every path resolves inside it. A command it cannot
+ *   read plainly (expansions, quotes, redirects) still asks. The policy turns
+ *   the link on in `authorizerChain`.
+ *
  * The contract lives in the tool result details, so a resumed session gets it
  * back, and it ends when the worktree is removed after the PR opens.
  */
 
-import { existsSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const TOOL = "ticket_contract";
@@ -33,6 +50,17 @@ const MAX_KEY_HITS = 20;
 // Tracker keys such as PROJ-123. A slug key from a ticket without an id would
 // match ordinary code, so it is not checked.
 const TRACKER_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
+const BUDGET_VARIABLE = "PI_TICKET_BUDGET_MINUTES";
+const DEFAULT_BUDGET_MINUTES = 25;
+const LOOP_LIMIT = 3;
+const LINK = "ticket-worktree";
+// Commands the link allows in the ticket's worktree: local, and undone with
+// Git or by deleting the worktree. `rm` and `chmod` take paths, which must
+// stay inside the worktree.
+const ROUTINE = /^(git\s+commit|npm\s+(install|i|ci)|npx)(\s|$)/;
+const PATH_COMMANDS = new Set(["rm", "chmod"]);
+// Characters that make a command mean more than its plain words.
+const UNPLAIN = /[$`~'"\\<>(){}|;&*?[\]!]/;
 
 interface Contract {
   key: string;
@@ -42,9 +70,28 @@ interface Contract {
   text: string;
 }
 
+function readBudgetMinutes(): { minutes: number; error?: string } {
+  const raw = process.env[BUDGET_VARIABLE];
+  if (raw === undefined || raw === "") return { minutes: DEFAULT_BUDGET_MINUTES };
+  const minutes = Number(raw);
+  if (Number.isFinite(minutes) && minutes > 0) return { minutes };
+  return {
+    minutes: DEFAULT_BUDGET_MINUTES,
+    error: `ticket-harness: ${BUDGET_VARIABLE} is "${raw}", not a positive number of minutes. Using ${DEFAULT_BUDGET_MINUTES}. Set it to a value such as 25, or unset it.`,
+  };
+}
+
 export default function (pi: ExtensionAPI) {
+  const budget = readBudgetMinutes();
   let contract: Contract | undefined;
   let continuations = 0;
+  // The budget runs from the operator's message, or from the contract when it came later.
+  let runStartedAt = Date.now();
+  let recordedAt = 0;
+  // The last failure of each bash command in this run, and how often it repeated.
+  let failures = new Map<string, { output: string; count: number }>();
+  let sessionCwd = "";
+  let disposeLink: (() => void) | undefined;
   // The contract section this run's prompt started with.
   let promptSection: string | undefined;
 
@@ -61,8 +108,41 @@ export default function (pi: ExtensionAPI) {
       }
     }
   };
-  pi.on("session_start", async (_event, ctx) => restore(ctx));
+  const active = () => (contract && existsSync(contract.worktree) ? contract : undefined);
+  const minutesUsed = () => (Date.now() - Math.max(runStartedAt, recordedAt)) / 60_000;
+  const budgetSpent = () => minutesUsed() >= budget.minutes;
+
+  pi.on("session_start", async (_event, ctx) => {
+    restore(ctx);
+    sessionCwd = ctx.cwd;
+    if (budget.error) ctx.ui.notify(budget.error, "warning");
+    await registerLink(ctx);
+  });
   pi.on("session_tree", async (_event, ctx) => restore(ctx));
+  pi.on("session_shutdown", () => {
+    disposeLink?.();
+    disposeLink = undefined;
+  });
+
+  // The permission system keeps links across sessions in one process and
+  // throws on a second registration of a name, so a new session replaces it.
+  async function registerLink(ctx: ExtensionContext) {
+    const { getPermissionsService } = await import("@gotgenes/pi-permission-system");
+    const service = getPermissionsService(ctx.sessionManager.getSessionId());
+    if (!service) return;
+    disposeLink?.();
+    disposeLink = service.registerAuthorizer(LINK, async (details) => {
+      const current = active();
+      if (!current || details.forwarding || details.toolName !== "bash" || !sameDirectory(sessionCwd, current.worktree)) {
+        return { kind: "defer" };
+      }
+      const facts = details.accessIntent;
+      if (!facts || facts.surface !== "bash" || facts.floor) return { kind: "defer" };
+      const units = facts.askingUnits ?? facts.matchValues.map((command) => ({ command }));
+      const routine = units.length > 0 && units.every((unit) => !unit.floor && isRoutine(unit.command, current.worktree));
+      return routine ? { kind: "allow" } : { kind: "defer" };
+    });
+  }
 
   pi.registerTool({
     name: TOOL,
@@ -94,6 +174,7 @@ export default function (pi: ExtensionAPI) {
       }
       if (problems.length > 0) throw new Error(`${TOOL}: ${problems.join("; ")}. Create the worktree first, then call ${TOOL} again.`);
       contract = { ...params };
+      recordedAt = Date.now();
       return {
         content: [{ type: "text", text: `Contract for ${params.key} recorded. Its done check runs in ${params.worktree} before you settle.` }],
         details: { contract },
@@ -102,7 +183,11 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", async (event) => {
-    if (event.messageType === "user") continuations = 0;
+    if (event.messageType === "user") {
+      continuations = 0;
+      runStartedAt = Date.now();
+      failures = new Map();
+    }
     const sections = event.systemPromptOptions.sections;
     promptSection = section();
     if (promptSection) sections[SECTION] = promptSection;
@@ -118,10 +203,58 @@ export default function (pi: ExtensionAPI) {
     return { messages: [...event.messages, { role: "system", content: "", sections: { [SECTION]: current }, timestamp: Date.now() }] };
   });
 
+  pi.on("tool_call", async (event) => {
+    const current = active();
+    if (!current) return;
+    if (budgetSpent()) {
+      return {
+        block: true,
+        reason:
+          `The ${budget.minutes} min budget for ${current.key} is spent. Make no more tool calls: reply with a catch-up ` +
+          "of what is done, what is left, and what you would do next.",
+      };
+    }
+    if (event.toolName === "ask_user") {
+      return {
+        block: true,
+        reason:
+          `Ticket ${current.key} runs without the operator. Pick the option you would recommend, give the reason in ` +
+          "the commit message, and list the pick at the next gate.",
+      };
+    }
+    const command = (event.input as { command?: unknown }).command;
+    if (event.toolName === "bash" && typeof command === "string" && (failures.get(command)?.count ?? 0) >= LOOP_LIMIT) {
+      return {
+        block: true,
+        reason:
+          `This command failed the same way ${LOOP_LIMIT} times in a row. Change the approach, or stop and report ` +
+          "the blocker in one line.",
+      };
+    }
+  });
+
+  pi.on("tool_result", async (event) => {
+    const current = active();
+    if (!current) return;
+    const command = (event.input as { command?: unknown }).command;
+    if (event.toolName === "bash" && typeof command === "string") {
+      if (event.isError) {
+        const output = fingerprint(event.content);
+        const last = failures.get(command);
+        failures.set(command, { output, count: last?.output === output ? last.count + 1 : 1 });
+      } else {
+        failures.delete(command);
+      }
+    }
+    const used = `[${current.key}: ${Math.floor(minutesUsed())} of ${budget.minutes} min used]`;
+    return { content: [...event.content, { type: "text", text: used }], structuredContent: event.structuredContent };
+  });
+
   pi.on("agent_before_settle", async (event, ctx) => {
     // A removed worktree means the PR is open or the ticket was dropped.
-    if (!contract || !existsSync(contract.worktree) || continuations >= MAX_CONTINUATIONS) return;
-    const { worktree, base, done, key } = contract;
+    const current = active();
+    if (!current || continuations >= MAX_CONTINUATIONS || budgetSpent()) return;
+    const { worktree, base, done, key } = current;
     const failures: string[] = [];
 
     const status = await pi.exec("git", ["-C", worktree, "status", "--porcelain", "--untracked-files=no"], { timeout: 30_000 });
@@ -171,6 +304,48 @@ export default function (pi: ExtensionAPI) {
       continue: true,
     };
   });
+}
+
+/** True for a ROUTINE command, or an `rm` or `chmod` whose every path is inside `worktree`. */
+function isRoutine(command: string, worktree: string): boolean {
+  const text = command.trim();
+  if (UNPLAIN.test(text)) return false;
+  if (ROUTINE.test(text)) return true;
+  const [name, ...args] = text.split(/\s+/);
+  if (!PATH_COMMANDS.has(name)) return false;
+  // chmod's first word that is not an option is the mode.
+  const paths = args.filter((arg) => !arg.startsWith("-")).slice(name === "chmod" ? 1 : 0);
+  return paths.length > 0 && paths.every((path) => inside(resolve(worktree, path), worktree, name === "chmod"));
+}
+
+/**
+ * True when `path` is below `root`. Symlinks are resolved in its parent, and
+ * in `path` itself when `follow` is set, as chmod follows a final link and rm
+ * removes the link.
+ */
+function inside(path: string, root: string, follow: boolean): boolean {
+  try {
+    const top = realpathSync(root);
+    const real = follow && existsSync(path) ? realpathSync(path) : resolve(realpathSync(dirname(path)), basename(path));
+    return real.startsWith(top + sep);
+  } catch {
+    return false;
+  }
+}
+
+/** A short digest of a tool result's text, to tell one failure from another. */
+function fingerprint(content: readonly { type: string; text?: string }[]): string {
+  const text = content.map((part) => (part.type === "text" ? part.text ?? "" : "")).join("\n");
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
+
+/** True when both paths exist and name the same directory. */
+function sameDirectory(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
 }
 
 /** `file: line` for each line `diff` adds that names `key` as a whole word. */

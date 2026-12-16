@@ -9,33 +9,49 @@ of steering the agent all the time.
 ## Run a ticket
 
 ```text
-/skill:ticket PROJ-123
+/skill:ticket PROJ-123 PROJ-124
 ```
 
-The ticket can be a tracker id or URL, a file, or pasted text. The agent
+Name one ticket or several; the gates cover them all at once. The ticket can be a tracker id or URL, a file, or pasted text. The agent
 reads a tracker with the tools your session has for it, such as an MCP server
 or `gh issue view`. When it has none, it asks once for the ticket text. A
 ticket from a file or pasted text gets no tracker update at Gate B.
 
 | Gate | When | You do |
 |---|---|---|
-| A | The agent read the ticket and wrote a contract: goal, done check, scope, branch, open questions with its picks | Approve or correct it |
-| B | The code is done and verified | Read the catch-up, answer the one `open-pr.sh` prompt (push and PR) and the tracker prompt, if any |
+| A | The agent read the tickets and wrote one contract each: goal, done check, scope, branch, open questions with its picks | Approve or correct them in one reply |
+| B | Every build finished or stopped | Read the catch-up, answer one `open-pr.sh` prompt (push and PR) per finished ticket and the tracker prompts, if any; continue or drop a stopped ticket |
 
 The run ends when the PR is open. CI, review, and the merge are yours.
 `open-pr.sh` never force-pushes.
 
-After Gate A, the `ticket-harness` extension holds the approved contract. It
+After Gate A, each ticket builds in a headless Pi run in its own worktree
+(`scripts/build.sh`), all at once, while your session waits for them. A build
+cannot ask you anything, so you do not need to watch it.
+
+In each build, the `ticket-harness` extension holds the approved contract. It
 keeps the contract in the system prompt, and before the agent stops it runs
 the done command in the worktree, checks that tracked files are committed,
 and checks that no line the branch adds names a tracker key such as
 `PROJ-123`. When any of these fails, the agent continues, at most twice per
 message from you. The harness runs the done command only when the permission policy
 allows it without a prompt; otherwise it tells the agent to run it.
+While a contract holds, the harness also:
+
+- blocks `ask_user`; the agent picks and lists the pick at Gate B;
+- gives the build a 25-minute budget (`PI_TICKET_BUDGET_MINUTES` changes it),
+  shows the minutes used after every tool call, and once the budget is spent
+  blocks further tool calls, so the build ends with a catch-up;
+- blocks a bash command that failed with the same output 3 times in a row;
+- allows `git commit`, `npm install`, `npx`, and `rm` or `chmod` on paths
+  inside the worktree without a prompt, through the `ticket-worktree` link in
+  the permission policy's `authorizerChain`. Push, PRs, `gh api`, and other
+  commands the policy asks about are denied in the build.
+
 `scripts/check-ticket-harness.sh` tests this.
 
-Before Gate B, one `reviewer` subagent reads the diff with no memory of
-writing it. The agent fixes or disproves each finding before it opens the PR.
+Before Gate B, one `reviewer` subagent reads each diff with no memory of
+writing it. The build fixes each kept finding before the PR opens.
 
 Between gates the agent makes every choice it can undo, gives its reason in
 the commit message, and lists it at the next gate. Answer several numbered questions in one line,
