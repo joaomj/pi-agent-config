@@ -105,6 +105,7 @@ bundle them. [Add-ons](docs/add-ons.md) has the setup steps.
   what it costs.
 - [Workflow scope](docs/tech-context.md) and [Model setup](docs/model-setup.md).
 - [Contributing](CONTRIBUTING.md): checks and releases.
+- [Next steps](docs/next-steps.md): open work on the ticket flow.
 
 Retain the license notices when you copy resources, including
 [prompts/LICENSE](prompts/LICENSE).
