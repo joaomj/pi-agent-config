@@ -12,23 +12,38 @@ through it yet. Run one small ticket before you rely on it.
 ## Get told when a batch waits on you
 
 A build runs unattended, so the operator needs a signal when Gate B is ready.
-Today the signal is the operator's own session ending its turn.
 
-The channel depends on where the operator is:
+Away from the computer, stock pi-courier already gives both the signal and
+control, with no setup per project. Start or continue the work from the
+bot's management room or DM: its replies are Matrix messages, so Element
+notifies the phone. To move a terminal session to the phone:
 
-| Situation | Option | Gain | Cost |
-|---|---|---|---|
-| At the computer | Desktop notification from a small extension when a session settles (`osascript` on macOS, `notify-send` on Linux) | Nothing new to install | One more extension |
-| At the computer | herdr, a terminal multiplexer that shows each agent pane as working or idle | Nothing to build; all sessions in one view | A new tool; not installed yet; unknown whether it detects Pi's idle state without a hook |
-| Away, on machines that reach the operator's Matrix homeserver | A one-way message from a bot account through the Matrix client-server API (one HTTPS call per message) | Reaches the phone; no pi-courier needed for messages only | A bot account and a token per machine, kept outside Git |
-| Away, on a managed machine that allows no tunnels | Slack | Allowed there | A second channel to keep |
+1. In the management room or DM, send `/sessions`. It lists the 10 newest
+   sessions on the machine. Name a session with `/name` in the terminal to
+   find it more easily.
+2. Send `/switch <n>`. Pi reopens the session in its own folder, so tools,
+   `!` commands, and the project's `AGENTS.md` apply there.
+3. Back at the computer, run `pi -c` in that folder to continue.
 
-Current pick: a desktop notification, or herdr if the operator adopts it for
-other reasons. Messaging waits until batches run while the operator is away.
+Use one side at a time. A turn on one side is a branch that the other side
+does not see. The footer under the bot's replies shows the bot's own folder,
+not the session's; `!! pwd` shows the real one.
 
-Talking back to an agent from the phone is a separate step. pi-courier runs
-Pi from Matrix over RPC and could do it on the machines that reach the
-homeserver; it is not needed for one-way messages.
+Project rooms (`/pmctl new`) are needed only for parallel conversations per
+project. A room keeps its sessions in `<folder>/.pi-session` unless its
+`sessionDir` in `pi-courier.json` is set to the terminal's folder,
+`~/.pi/agent/sessions/--<path with / as ->--`.
+
+Still open:
+
+- A signal at the computer, when work started in the terminal reaches
+  Gate B: a desktop notification from a small extension (`notify-send` on
+  Linux, `osascript` on macOS), or herdr if the operator adopts it.
+- Whether a permission prompt from the permission system reaches the room as
+  a question with reactions. It asks through `ui.select`, so it should; not
+  tested.
+- The managed machine: whether its policy allows the Matrix homeserver is
+  unknown. Slack is the fallback.
 
 Account settings, such as the room or channel for a machine, live in each
 account's local configuration. Never write a client's name, room, or channel
