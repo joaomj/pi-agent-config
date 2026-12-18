@@ -32,7 +32,3 @@ the release.
 
 To release despite a blocked review, after you read its findings, run
 `scripts/release.sh --no-review vX.Y.Z`.
-
-## Reference
-
-- [Diagram output contract](docs/workflows/diagram-output-contract.md)

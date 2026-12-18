@@ -50,8 +50,6 @@ The error comes from `pass-cli run` and never contains the value.
 - No session, an expired session, or a keyring error: run `pass-cli info` and
   tell the operator what it says. The operator logs in; you do not.
 
-`references/troubleshooting.md` lists more pass-cli errors and their causes.
-
 ## Operator setup
 
 These steps are for the operator, in their own terminal. The agent cannot run
@@ -77,5 +75,7 @@ them.
    Each use is logged with the command that needed it.
 4. Revoke with `pass-cli agent delete pi-agent`.
 
-`references/commands.md` lists verified pass-cli options for the operator;
-`references/ssh-agent.md` covers the pass-cli SSH agent.
+The operator's [pass-cli reference](../../../docs/proton-pass/commands.md),
+[SSH agent setup](../../../docs/proton-pass/ssh-agent.md), and
+[troubleshooting](../../../docs/proton-pass/troubleshooting.md) are in the
+package's `docs/` directory.

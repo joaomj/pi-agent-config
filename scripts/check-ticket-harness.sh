@@ -7,6 +7,8 @@
 # 2. A resumed session gets the contract back, in its system prompt.
 # 3. A done command the permission policy asks about is never run by the
 #    harness, and continuations stop at the cap.
+# 4. A committed line that names the ticket key makes the agent continue; a
+#    similar key, such as T-20 for T-2, does not.
 #
 #   scripts/check-ticket-harness.sh
 #
@@ -69,6 +71,7 @@ EOF
 repo="${work}/repo"
 git init -q "${repo}"
 git -C "${repo}" -c user.name=check -c user.email=check@example.invalid commit -q --allow-empty -m init
+base=$(git -C "${repo}" rev-parse HEAD)
 
 # run <scenario json> [pi option...]: one Pi run in the repository; sets $requests.
 run() {
@@ -84,7 +87,8 @@ run() {
   requests=$(wc -l < "${work}/requests.jsonl")
 }
 contract() {
-  printf '{"tool":"ticket_contract","args":{"key":"T-1","worktree":"%s","done":"%s","text":"Done: %s"}}' "${repo}" "$1" "$1"
+  printf '{"tool":"ticket_contract","args":{"key":"%s","worktree":"%s","base":"%s","done":"%s","text":"Done: %s"}}' \
+    "${2:-T-1}" "${repo}" "${base}" "$1" "$1"
 }
 nth() { sed -n "${1}p" "${work}/requests.jsonl"; }
 
@@ -112,3 +116,18 @@ run "[$(contract 'rm canary'), {\"text\":\"Finished.\"}]"
 [[ ${requests} -eq 4 ]] || die "cap: expected 4 model requests (1 contract, 1 finish, 2 continuations), got ${requests}"
 nth 3 | grep -q 'cannot run the done check' || die "the model was not told to run the done check itself"
 echo "OK: a done command that needs a prompt is not run, and continuations stop at 2"
+
+# 4. An added line that names the key.
+printf '// see T-20\n' > "${repo}/similar.txt"
+git -C "${repo}" add similar.txt
+git -C "${repo}" -c user.name=check -c user.email=check@example.invalid commit -q -m "T-2: similar key"
+run "[$(contract true T-2), {\"text\":\"Finished.\"}]"
+[[ ${requests} -eq 2 ]] || die "key check: a similar key T-20 made the agent continue (${requests} requests)"
+printf '// fixes T-2\n' > "${repo}/named.txt"
+git -C "${repo}" add named.txt
+git -C "${repo}" -c user.name=check -c user.email=check@example.invalid commit -q -m "T-2: name the key"
+run "[$(contract true T-2), {\"text\":\"Finished.\"}]"
+[[ ${requests} -eq 4 ]] || die "key check: expected 4 model requests (1 contract, 1 finish, 2 continuations), got ${requests}"
+nth 3 | grep -q 'named.txt: // fixes T-2' || die "key check: the line that names the key did not reach the model"
+nth 3 | grep -q 'similar.txt' && die "key check: a similar key was reported"
+echo "OK: an added line that names the ticket key makes the agent continue, and a similar key does not"

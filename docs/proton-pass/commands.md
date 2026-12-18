@@ -263,7 +263,7 @@ pass-cli agent instructions
 shown. `renew` issues a new token; grants survive and the old token stops
 immediately. `monitor` requires the agent name when logged in as a user.
 `instructions` prints Proton's Markdown guide; it contains the documentation
-errors listed in `SKILL.md`.
+errors listed in the [proton-pass skill](../../skills/tooling/proton-pass/SKILL.md).
 
 ### agent access
 
