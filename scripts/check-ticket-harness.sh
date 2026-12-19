@@ -113,15 +113,15 @@ run "[$(contract 'test -f done.txt'),
   {\"tool\":\"bash\",\"args\":{\"command\":\"touch done.txt\"}},
   {\"text\":\"Finished.\"}]"
 [[ ${requests} -eq 4 ]] || die "red then green: expected 4 model requests, got ${requests}"
-nth 2 | grep -q 'Approved contract for T-1' || die "same run: the new contract is not in the next request"
-nth 3 | grep -q 'is not done (check 1 of 2)' || die "red then green: the failing check did not reach the model"
+grep -q 'Approved contract for T-1' <<<"$(nth 2)" || die "same run: the new contract is not in the next request"
+grep -q 'is not done (check 1 of 2)' <<<"$(nth 3)" || die "red then green: the failing check did not reach the model"
 grep -q 'is not done (check 2' "${work}/requests.jsonl" && die "red then green: a passing check still continued"
 echo "OK: a new contract reaches the same run, a failing done check continues it, and a passing one settles it"
 
 # 2. Resume.
 run '[{"text":"Still done."}]' --continue
 [[ ${requests} -eq 1 ]] || die "resume: expected 1 model request, got ${requests}"
-nth 1 | grep -q 'Approved contract for T-1' || die "resume: the contract is not in the system prompt"
+grep -q 'Approved contract for T-1' <<<"$(nth 1)" || die "resume: the contract is not in the system prompt"
 echo "OK: a resumed session keeps the contract in its system prompt"
 
 # 3. A done command that needs a prompt never runs, and the cap holds.
@@ -129,7 +129,7 @@ touch "${repo}/canary"
 run "[$(contract 'unlink canary'), {\"text\":\"Finished.\"}]"
 [[ -e "${repo}/canary" ]] || die "the harness ran a done command that the policy asks about"
 [[ ${requests} -eq 4 ]] || die "cap: expected 4 model requests (1 contract, 1 finish, 2 continuations), got ${requests}"
-nth 3 | grep -q 'cannot run the done check' || die "the model was not told to run the done check itself"
+grep -q 'cannot run the done check' <<<"$(nth 3)" || die "the model was not told to run the done check itself"
 run "[$(contract 'rm canary'), {\"text\":\"Finished.\"}]"
 [[ -e "${repo}/canary" ]] && die "the harness did not run a done command the link allows"
 [[ ${requests} -eq 2 ]] || die "link done check: expected 2 model requests, got ${requests}"
@@ -146,8 +146,8 @@ git -C "${repo}" add named.txt
 git -C "${repo}" -c user.name=check -c user.email=check@example.invalid commit -q -m "T-2: name the key"
 run "[$(contract true T-2), {\"text\":\"Finished.\"}]"
 [[ ${requests} -eq 4 ]] || die "key check: expected 4 model requests (1 contract, 1 finish, 2 continuations), got ${requests}"
-nth 3 | grep -q 'named.txt: // fixes T-2' || die "key check: the line that names the key did not reach the model"
-nth 3 | grep -q 'similar.txt' && die "key check: a similar key was reported"
+grep -q 'named.txt: // fixes T-2' <<<"$(nth 3)" || die "key check: the line that names the key did not reach the model"
+grep -q 'similar.txt' <<<"$(nth 3)" && die "key check: a similar key was reported"
 echo "OK: an added line that names the ticket key makes the agent continue, and a similar key does not"
 
 # 5. The permission link.
@@ -179,21 +179,21 @@ echo "OK: the link allows a routine command in the worktree, and asks for others
 
 # 6. ask_user.
 run "[$(contract true T-6), {\"tool\":\"ask_user\",\"args\":{\"question\":\"A or B?\"}}, {\"text\":\"Finished.\"}]"
-nth 3 | grep -q 'runs without the operator' || die "ask_user: the call was not blocked"
-nth 3 | grep -q 'ANSWERED' && die "ask_user: the tool ran"
+grep -q 'runs without the operator' <<<"$(nth 3)" || die "ask_user: the call was not blocked"
+grep -q 'ANSWERED' <<<"$(nth 3)" && die "ask_user: the tool ran"
 echo "OK: ask_user is blocked while a contract holds"
 
 # 7. A repeated failure.
 run "[$(contract true T-7), $(bash_step false), $(bash_step false), $(bash_step false), $(bash_step false), {\"text\":\"Finished.\"}]"
-nth 6 | grep -q 'failed the same way 3 times' && ! nth 5 | grep -q 'failed the same way' \
+grep -q 'failed the same way 3 times' <<<"$(nth 6)" && ! grep -q 'failed the same way' <<<"$(nth 5)" \
   || die "loop: the 4th identical failure was not blocked, or an earlier one was"
 echo "OK: a command that failed the same way 3 times is blocked the 4th time"
 
 # 8. The time budget.
 PI_TICKET_BUDGET_MINUTES=0.05 run "[$(contract 'test -f never'), $(bash_step 'sleep 4'), $(bash_step 'echo AFTER'),
   {\"text\":\"Out of time.\"}]"
-nth 3 | grep -q '\[T-1: 0 of 0.05 min used\]' || die "budget: a tool result does not show the minutes used"
-nth 4 | grep -q 'budget for T-1 is spent' || die "budget: a tool call after the budget was not blocked"
+grep -q '\[T-1: 0 of 0.05 min used\]' <<<"$(nth 3)" || die "budget: a tool result does not show the minutes used"
+grep -q 'budget for T-1 is spent' <<<"$(nth 4)" || die "budget: a tool call after the budget was not blocked"
 [[ ${requests} -eq 4 ]] || die "budget: expected 4 model requests and no continuation, got ${requests}"
 echo "OK: tool results show the minutes used, and a spent budget blocks tool calls and ends the run"
 
@@ -215,6 +215,6 @@ grep -qx "cwd=$(cd "${wt}" && pwd)" "${work}/build.out" || die "build.sh: pi did
 grep -qx -- '--model' "${work}/build.out" && grep -qx 'p/m:high' "${work}/build.out" || die "build.sh: the session's model was not passed"
 grep -q "Build section of ${repo_root}/skills/pstack/ticket/SKILL.md" "${work}/build.out" || die "build.sh: the prompt does not name the skill"
 env -u PI_PROVIDER -u PI_MODEL PATH="${work}/bin:${PATH}" "${build}" "${wt}" "- Fix the finding" > "${work}/build.out"
-grep -qx -- '--continue' "${work}/build.out" && grep -A1 -x -- '--' "${work}/build.out" | grep -qx -- '- Fix the finding' \
+grep -qx -- '--continue' "${work}/build.out" && grep -qx -- '- Fix the finding' <<<"$(grep -A1 -x -- '--' "${work}/build.out")" \
   && ! grep -qx -- '--model' "${work}/build.out" || die "build.sh: a message did not continue the session, or a model was invented"
 echo "OK: build.sh needs an approved contract, and starts or continues a headless run in the worktree with the session's model"
