@@ -25,11 +25,14 @@ My rules, prompt templates, skills, and extensions for the
   in the background. Session lists then show the project and the task, for
   example pi-courier's `/sessions` on the phone. A name from `/name` or
   `--name` is kept, and a failed title call keeps the first name.
-- **Ticket to PR with two decisions.** `/skill:ticket <ticket>` carries a
-  ticket from any tracker, a file, or pasted text through contract, code, and
-  an open PR. CI, review, and merge stay with you. You decide at two gates; between them the agent decides what it can undo and
-  gives its reasons in the commits. The `ticket-harness` extension keeps the
-  agent working until the contract's done check passes, and a fresh `reviewer` subagent checks the
+- **Tickets to PRs with two decisions.** `/skill:ticket <ticket>...` carries
+  one or more tickets from any tracker, a file, or pasted text through
+  contract, code, and open PRs. CI, review, and merge stay with you. You
+  decide at two gates for the whole batch; between them each ticket builds
+  unattended in its own worktree, and the agent decides what it can undo and
+  gives its reasons in the commits. The `ticket-harness` extension keeps a
+  build working until the contract's done check passes, within a 25-minute
+  budget, and stops repeated failures; a fresh `reviewer` subagent checks the
   diff before the PR. See [The pstack workflow](docs/pstack.md).
 - **Permission checks.**
   [`@gotgenes/pi-permission-system`](https://www.npmjs.com/package/@gotgenes/pi-permission-system)
@@ -108,6 +111,7 @@ bundle them. [Add-ons](docs/add-ons.md) has the setup steps.
   what it costs.
 - [Workflow scope](docs/tech-context.md) and [Model setup](docs/model-setup.md).
 - [Contributing](CONTRIBUTING.md): checks and releases.
+- [Next steps](docs/next-steps.md): open work on the ticket flow.
 
 Retain the license notices when you copy resources, including
 [prompts/LICENSE](prompts/LICENSE).

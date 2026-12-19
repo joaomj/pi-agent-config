@@ -6,9 +6,21 @@
 #    the run settles.
 # 2. A resumed session gets the contract back, in its system prompt.
 # 3. A done command the permission policy asks about is never run by the
-#    harness, and continuations stop at the cap.
+#    harness, and continuations stop at the cap; one the link allows runs.
 # 4. A committed line that names the ticket key makes the agent continue; a
 #    similar key, such as T-20 for T-2, does not.
+# 5. In the contract's worktree the permission link allows a routine command
+#    that would otherwise ask (and, in print mode, be denied); a non-routine
+#    command, a path outside the worktree, a chain that leaves the worktree,
+#    a dash path after --, and a session elsewhere still ask.
+# 6. ask_user is blocked while a contract holds.
+# 7. A command that failed the same way 3 times is blocked the 4th time.
+# 8. Once the time budget is spent, tool calls are blocked and the run ends
+#    without a done-check continuation; tool results show the minutes used.
+# 9. The ticket skill's build.sh refuses a worktree without an approved
+#    contract, and starts or continues a headless run in the worktree with
+#    the session's model, passing a message that starts with a dash as the
+#    message.
 #
 #   scripts/check-ticket-harness.sh
 #
@@ -65,6 +77,8 @@ export default function (pi: any) {
     models: [{ type: "chat", id: "m", name: "M", reasoning: false, input: ["text"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 1000 }],
   });
+  pi.registerTool({ name: "ask_user", label: "ask_user", description: "ask", parameters: { type: "object", additionalProperties: true },
+    async execute() { return { content: [{ type: "text", text: "ANSWERED" }], details: {} }; } });
 }
 EOF
 
@@ -78,7 +92,7 @@ run() {
   printf '%s' "$1" > "${work}/scenario.json"
   shift
   : > "${work}/requests.jsonl"
-  (cd "${repo}" && pi --session-dir "${work}/sessions" "$@" -ne \
+  (cd "${cwd:-${repo}}" && pi --session-dir "${work}/sessions" "$@" -ne \
     -e "${repo_root}/extensions/permission-policy.ts" \
     -e "${repo_root}/node_modules/@gotgenes/pi-permission-system/src/index.ts" \
     -e "${repo_root}/extensions/ticket-harness.ts" \
@@ -88,8 +102,9 @@ run() {
 }
 contract() {
   printf '{"tool":"ticket_contract","args":{"key":"%s","worktree":"%s","base":"%s","done":"%s","text":"Done: %s"}}' \
-    "${2:-T-1}" "${repo}" "${base}" "$1" "$1"
+    "${2:-T-1}" "${3:-${repo}}" "${base}" "$1" "$1"
 }
+bash_step() { printf '{"tool":"bash","args":{"command":"%s"}}' "$1"; }
 nth() { sed -n "${1}p" "${work}/requests.jsonl"; }
 
 # 1. Red, then green.
@@ -98,24 +113,27 @@ run "[$(contract 'test -f done.txt'),
   {\"tool\":\"bash\",\"args\":{\"command\":\"touch done.txt\"}},
   {\"text\":\"Finished.\"}]"
 [[ ${requests} -eq 4 ]] || die "red then green: expected 4 model requests, got ${requests}"
-nth 2 | grep -q 'Approved contract for T-1' || die "same run: the new contract is not in the next request"
-nth 3 | grep -q 'is not done (check 1 of 2)' || die "red then green: the failing check did not reach the model"
+grep -q 'Approved contract for T-1' <<<"$(nth 2)" || die "same run: the new contract is not in the next request"
+grep -q 'is not done (check 1 of 2)' <<<"$(nth 3)" || die "red then green: the failing check did not reach the model"
 grep -q 'is not done (check 2' "${work}/requests.jsonl" && die "red then green: a passing check still continued"
 echo "OK: a new contract reaches the same run, a failing done check continues it, and a passing one settles it"
 
 # 2. Resume.
 run '[{"text":"Still done."}]' --continue
 [[ ${requests} -eq 1 ]] || die "resume: expected 1 model request, got ${requests}"
-nth 1 | grep -q 'Approved contract for T-1' || die "resume: the contract is not in the system prompt"
+grep -q 'Approved contract for T-1' <<<"$(nth 1)" || die "resume: the contract is not in the system prompt"
 echo "OK: a resumed session keeps the contract in its system prompt"
 
 # 3. A done command that needs a prompt never runs, and the cap holds.
 touch "${repo}/canary"
-run "[$(contract 'rm canary'), {\"text\":\"Finished.\"}]"
+run "[$(contract 'unlink canary'), {\"text\":\"Finished.\"}]"
 [[ -e "${repo}/canary" ]] || die "the harness ran a done command that the policy asks about"
 [[ ${requests} -eq 4 ]] || die "cap: expected 4 model requests (1 contract, 1 finish, 2 continuations), got ${requests}"
-nth 3 | grep -q 'cannot run the done check' || die "the model was not told to run the done check itself"
-echo "OK: a done command that needs a prompt is not run, and continuations stop at 2"
+grep -q 'cannot run the done check' <<<"$(nth 3)" || die "the model was not told to run the done check itself"
+run "[$(contract 'rm canary'), {\"text\":\"Finished.\"}]"
+[[ -e "${repo}/canary" ]] && die "the harness did not run a done command the link allows"
+[[ ${requests} -eq 2 ]] || die "link done check: expected 2 model requests, got ${requests}"
+echo "OK: a done command that needs a prompt is not run, one the link allows runs, and continuations stop at 2"
 
 # 4. An added line that names the key.
 printf '// see T-20\n' > "${repo}/similar.txt"
@@ -128,6 +146,75 @@ git -C "${repo}" add named.txt
 git -C "${repo}" -c user.name=check -c user.email=check@example.invalid commit -q -m "T-2: name the key"
 run "[$(contract true T-2), {\"text\":\"Finished.\"}]"
 [[ ${requests} -eq 4 ]] || die "key check: expected 4 model requests (1 contract, 1 finish, 2 continuations), got ${requests}"
-nth 3 | grep -q 'named.txt: // fixes T-2' || die "key check: the line that names the key did not reach the model"
-nth 3 | grep -q 'similar.txt' && die "key check: a similar key was reported"
+grep -q 'named.txt: // fixes T-2' <<<"$(nth 3)" || die "key check: the line that names the key did not reach the model"
+grep -q 'similar.txt' <<<"$(nth 3)" && die "key check: a similar key was reported"
 echo "OK: an added line that names the ticket key makes the agent continue, and a similar key does not"
+
+# 5. The permission link.
+touch "${repo}/scratch" "${work}/outside" "${work}/outside-mode" "${work}/outside-cd"
+mkdir "${repo}/keepdir" "${repo}/-"
+ln -s "${work}" "${repo}/up"
+ln -s "${work}/outside-mode" "${repo}/mode-link"
+run "[$(contract true T-5), $(bash_step 'rm scratch'), $(bash_step 'rmdir keepdir'), $(bash_step "rm ${work}/outside"),
+  $(bash_step 'rm up/outside'), $(bash_step 'chmod 755 mode-link'), $(bash_step 'rm -r .'), $(bash_step "cd ${work} && rm outside-cd"),
+  $(bash_step 'rm scratch -- -/../../outside'), {\"text\":\"Finished.\"}]"
+[[ -e "${repo}/scratch" ]] && die "link: a routine rm in the worktree did not run"
+[[ -e "${work}/outside" ]] || die "link: an rm outside the worktree ran without a prompt"
+[[ "$(stat -f %Lp "${work}/outside-mode" 2>/dev/null || stat -c %a "${work}/outside-mode")" != 755 ]] \
+  || die "link: a chmod through a symlink to outside the worktree ran without a prompt"
+[[ -d "${repo}/.git" ]] || die "link: rm -r . ran without a prompt"
+[[ -e "${work}/outside-cd" ]] || die "link: cd out of the worktree, then rm, ran without a prompt"
+[[ -e "${work}/outside" ]] || die "link: a dash path after -- that leaves the worktree ran without a prompt"
+rmdir "${repo}/-"
+rm "${repo}/up" "${repo}/mode-link"
+[[ -d "${repo}/keepdir" ]] || die "link: a non-routine command ran without a prompt"
+rmdir "${repo}/keepdir"
+other="${work}/other"
+git init -q "${other}"
+git -C "${other}" -c user.name=check -c user.email=check@example.invalid commit -q --allow-empty -m init
+touch "${other}/scratch"
+run "[$(contract true T-5 "${other}" | sed "s|\"base\":\"[^\"]*\"|\"base\":\"HEAD\"|"), $(bash_step "rm ${other}/scratch"), {\"text\":\"Finished.\"}]"
+[[ -e "${other}/scratch" ]] || die "link: a session outside the worktree got the routine allowance"
+echo "OK: the link allows a routine command in the worktree, and asks for others, outside paths, chains, and other sessions"
+
+# 6. ask_user.
+run "[$(contract true T-6), {\"tool\":\"ask_user\",\"args\":{\"question\":\"A or B?\"}}, {\"text\":\"Finished.\"}]"
+grep -q 'runs without the operator' <<<"$(nth 3)" || die "ask_user: the call was not blocked"
+grep -q 'ANSWERED' <<<"$(nth 3)" && die "ask_user: the tool ran"
+echo "OK: ask_user is blocked while a contract holds"
+
+# 7. A repeated failure.
+run "[$(contract true T-7), $(bash_step false), $(bash_step false), $(bash_step false), $(bash_step false), {\"text\":\"Finished.\"}]"
+grep -q 'failed the same way 3 times' <<<"$(nth 6)" && ! grep -q 'failed the same way' <<<"$(nth 5)" \
+  || die "loop: the 4th identical failure was not blocked, or an earlier one was"
+echo "OK: a command that failed the same way 3 times is blocked the 4th time"
+
+# 8. The time budget.
+PI_TICKET_BUDGET_MINUTES=0.05 run "[$(contract 'test -f never'), $(bash_step 'sleep 4'), $(bash_step 'echo AFTER'),
+  {\"text\":\"Out of time.\"}]"
+grep -q '\[T-1: 0 of 0.05 min used\]' <<<"$(nth 3)" || die "budget: a tool result does not show the minutes used"
+grep -q 'budget for T-1 is spent' <<<"$(nth 4)" || die "budget: a tool call after the budget was not blocked"
+[[ ${requests} -eq 4 ]] || die "budget: expected 4 model requests and no continuation, got ${requests}"
+echo "OK: tool results show the minutes used, and a spent budget blocks tool calls and ends the run"
+
+# 9. build.sh, against a stub pi that records how it was called.
+build="${repo_root}/skills/pstack/ticket/scripts/build.sh"
+mkdir -p "${work}/bin"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "cwd=$PWD" "$@"\n' > "${work}/bin/pi"
+chmod +x "${work}/bin/pi"
+wt="${work}/wt"
+git -C "${repo}" worktree add -q -b ticket "${wt}"
+PATH="${work}/bin:${PATH}" "${build}" "${wt}" > "${work}/build.out" 2>&1 \
+  && die "build.sh: started without an approved contract"
+grep -q 'no approved contract' "${work}/build.out" || die "build.sh: unclear error without a contract"
+contract_file=$(git -C "${wt}" rev-parse --path-format=absolute --git-path ticket-contract.md)
+echo "Ticket: T-9" > "${contract_file}"
+[[ "${contract_file}" == "$(cd "${repo}" && pwd -P)/.git/worktrees/"* ]] || die "build.sh: the contract is not in the worktree's Git directory"
+PATH="${work}/bin:${PATH}" PI_PROVIDER=p PI_MODEL=m PI_REASONING_LEVEL=high "${build}" "${wt}" > "${work}/build.out"
+grep -qx "cwd=$(cd "${wt}" && pwd)" "${work}/build.out" || die "build.sh: pi did not run in the worktree"
+grep -qx -- '--model' "${work}/build.out" && grep -qx 'p/m:high' "${work}/build.out" || die "build.sh: the session's model was not passed"
+grep -q "Build section of ${repo_root}/skills/pstack/ticket/SKILL.md" "${work}/build.out" || die "build.sh: the prompt does not name the skill"
+env -u PI_PROVIDER -u PI_MODEL PATH="${work}/bin:${PATH}" "${build}" "${wt}" "- Fix the finding" > "${work}/build.out"
+grep -qx -- '--continue' "${work}/build.out" && grep -qx -- '- Fix the finding' <<<"$(grep -A1 -x -- '--' "${work}/build.out")" \
+  && ! grep -qx -- '--model' "${work}/build.out" || die "build.sh: a message did not continue the session, or a model was invented"
+echo "OK: build.sh needs an approved contract, and starts or continues a headless run in the worktree with the session's model"
