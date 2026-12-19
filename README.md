@@ -19,6 +19,10 @@ My rules, prompt templates, skills, and extensions for the
 - **No editor hangs.** [`git-no-editor`](extensions/git-no-editor.ts) sets
   `GIT_EDITOR=true`, so `git commit` or `git rebase` never waits for an editor
   the agent cannot use.
+- **Sessions you can find.** [`session-auto-name`](extensions/session-auto-name.ts)
+  names an unnamed session after its first prompt, as `<folder>: <first line>`.
+  Session lists then show the project and the task, for example pi-courier's
+  `/sessions` on the phone. A name from `/name` or `--name` is kept.
 - **Ticket to PR with two decisions.** `/skill:ticket <ticket>` carries a
   ticket from any tracker, a file, or pasted text through contract, code, and
   an open PR. CI, review, and merge stay with you. You decide at two gates; between them the agent decides what it can undo and
