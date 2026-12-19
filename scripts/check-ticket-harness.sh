@@ -6,19 +6,21 @@
 #    the run settles.
 # 2. A resumed session gets the contract back, in its system prompt.
 # 3. A done command the permission policy asks about is never run by the
-#    harness, and continuations stop at the cap.
+#    harness, and continuations stop at the cap; one the link allows runs.
 # 4. A committed line that names the ticket key makes the agent continue; a
 #    similar key, such as T-20 for T-2, does not.
 # 5. In the contract's worktree the permission link allows a routine command
 #    that would otherwise ask (and, in print mode, be denied); a non-routine
-#    command, a path outside the worktree, and a session elsewhere still ask.
+#    command, a path outside the worktree, a chain that leaves the worktree,
+#    a dash path after --, and a session elsewhere still ask.
 # 6. ask_user is blocked while a contract holds.
 # 7. A command that failed the same way 3 times is blocked the 4th time.
 # 8. Once the time budget is spent, tool calls are blocked and the run ends
 #    without a done-check continuation; tool results show the minutes used.
 # 9. The ticket skill's build.sh refuses a worktree without an approved
 #    contract, and starts or continues a headless run in the worktree with
-#    the session's model.
+#    the session's model, passing a message that starts with a dash as the
+#    message.
 #
 #   scripts/check-ticket-harness.sh
 #
@@ -124,11 +126,14 @@ echo "OK: a resumed session keeps the contract in its system prompt"
 
 # 3. A done command that needs a prompt never runs, and the cap holds.
 touch "${repo}/canary"
-run "[$(contract 'rm canary'), {\"text\":\"Finished.\"}]"
+run "[$(contract 'unlink canary'), {\"text\":\"Finished.\"}]"
 [[ -e "${repo}/canary" ]] || die "the harness ran a done command that the policy asks about"
 [[ ${requests} -eq 4 ]] || die "cap: expected 4 model requests (1 contract, 1 finish, 2 continuations), got ${requests}"
 nth 3 | grep -q 'cannot run the done check' || die "the model was not told to run the done check itself"
-echo "OK: a done command that needs a prompt is not run, and continuations stop at 2"
+run "[$(contract 'rm canary'), {\"text\":\"Finished.\"}]"
+[[ -e "${repo}/canary" ]] && die "the harness did not run a done command the link allows"
+[[ ${requests} -eq 2 ]] || die "link done check: expected 2 model requests, got ${requests}"
+echo "OK: a done command that needs a prompt is not run, one the link allows runs, and continuations stop at 2"
 
 # 4. An added line that names the key.
 printf '// see T-20\n' > "${repo}/similar.txt"
@@ -146,17 +151,21 @@ nth 3 | grep -q 'similar.txt' && die "key check: a similar key was reported"
 echo "OK: an added line that names the ticket key makes the agent continue, and a similar key does not"
 
 # 5. The permission link.
-touch "${repo}/scratch" "${work}/outside" "${work}/outside-mode"
-mkdir "${repo}/keepdir"
+touch "${repo}/scratch" "${work}/outside" "${work}/outside-mode" "${work}/outside-cd"
+mkdir "${repo}/keepdir" "${repo}/-"
 ln -s "${work}" "${repo}/up"
 ln -s "${work}/outside-mode" "${repo}/mode-link"
 run "[$(contract true T-5), $(bash_step 'rm scratch'), $(bash_step 'rmdir keepdir'), $(bash_step "rm ${work}/outside"),
-  $(bash_step 'rm up/outside'), $(bash_step 'chmod 755 mode-link'), $(bash_step 'rm -r .'), {\"text\":\"Finished.\"}]"
+  $(bash_step 'rm up/outside'), $(bash_step 'chmod 755 mode-link'), $(bash_step 'rm -r .'), $(bash_step "cd ${work} && rm outside-cd"),
+  $(bash_step 'rm scratch -- -/../../outside'), {\"text\":\"Finished.\"}]"
 [[ -e "${repo}/scratch" ]] && die "link: a routine rm in the worktree did not run"
 [[ -e "${work}/outside" ]] || die "link: an rm outside the worktree ran without a prompt"
 [[ "$(stat -f %Lp "${work}/outside-mode" 2>/dev/null || stat -c %a "${work}/outside-mode")" != 755 ]] \
   || die "link: a chmod through a symlink to outside the worktree ran without a prompt"
 [[ -d "${repo}/.git" ]] || die "link: rm -r . ran without a prompt"
+[[ -e "${work}/outside-cd" ]] || die "link: cd out of the worktree, then rm, ran without a prompt"
+[[ -e "${work}/outside" ]] || die "link: a dash path after -- that leaves the worktree ran without a prompt"
+rmdir "${repo}/-"
 rm "${repo}/up" "${repo}/mode-link"
 [[ -d "${repo}/keepdir" ]] || die "link: a non-routine command ran without a prompt"
 rmdir "${repo}/keepdir"
@@ -166,7 +175,7 @@ git -C "${other}" -c user.name=check -c user.email=check@example.invalid commit 
 touch "${other}/scratch"
 run "[$(contract true T-5 "${other}" | sed "s|\"base\":\"[^\"]*\"|\"base\":\"HEAD\"|"), $(bash_step "rm ${other}/scratch"), {\"text\":\"Finished.\"}]"
 [[ -e "${other}/scratch" ]] || die "link: a session outside the worktree got the routine allowance"
-echo "OK: the link allows a routine command in the worktree, and asks for others, outside paths, and other sessions"
+echo "OK: the link allows a routine command in the worktree, and asks for others, outside paths, chains, and other sessions"
 
 # 6. ask_user.
 run "[$(contract true T-6), {\"tool\":\"ask_user\",\"args\":{\"question\":\"A or B?\"}}, {\"text\":\"Finished.\"}]"
@@ -205,7 +214,7 @@ PATH="${work}/bin:${PATH}" PI_PROVIDER=p PI_MODEL=m PI_REASONING_LEVEL=high "${b
 grep -qx "cwd=$(cd "${wt}" && pwd)" "${work}/build.out" || die "build.sh: pi did not run in the worktree"
 grep -qx -- '--model' "${work}/build.out" && grep -qx 'p/m:high' "${work}/build.out" || die "build.sh: the session's model was not passed"
 grep -q "Build section of ${repo_root}/skills/pstack/ticket/SKILL.md" "${work}/build.out" || die "build.sh: the prompt does not name the skill"
-env -u PI_PROVIDER -u PI_MODEL PATH="${work}/bin:${PATH}" "${build}" "${wt}" "Fix the finding" > "${work}/build.out"
-grep -qx -- '--continue' "${work}/build.out" && grep -qx 'Fix the finding' "${work}/build.out" \
+env -u PI_PROVIDER -u PI_MODEL PATH="${work}/bin:${PATH}" "${build}" "${wt}" "- Fix the finding" > "${work}/build.out"
+grep -qx -- '--continue' "${work}/build.out" && grep -A1 -x -- '--' "${work}/build.out" | grep -qx -- '- Fix the finding' \
   && ! grep -qx -- '--model' "${work}/build.out" || die "build.sh: a message did not continue the session, or a model was invented"
 echo "OK: build.sh needs an approved contract, and starts or continues a headless run in the worktree with the session's model"

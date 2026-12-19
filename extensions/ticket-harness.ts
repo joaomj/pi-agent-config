@@ -12,9 +12,10 @@
  *   When any of these fails, the agent gets the output and continues, at most
  *   MAX_CONTINUATIONS times per operator message.
  *
- * The done command runs here only when the permission policy allows it
- * without a prompt, because a command run here does not pass the bash
- * permission gate. Otherwise the agent is told to run it with `bash`.
+ * The done command runs here only when the permission policy, or the
+ * `ticket-worktree` link below, allows it without a prompt, because a command
+ * run here does not pass the bash permission gate. Otherwise the agent is told
+ * to run it with `bash`.
  *
  * While a contract holds, the run works without the operator:
  *
@@ -28,9 +29,10 @@
  *   is blocked from running again unchanged.
  * - The `ticket-worktree` permission link allows the routine commands in
  *   ROUTINE when this session runs in the contract's worktree, and for `rm`
- *   and `chmod` only when every path resolves inside it. A command it cannot
- *   read plainly (expansions, quotes, redirects) still asks. The policy turns
- *   the link on in `authorizerChain`.
+ *   and `chmod` only when every path resolves inside it. It judges the whole
+ *   bash command, so a chain (`cd / && rm x`) or a command it cannot read
+ *   plainly (expansions, quotes, redirects) still asks. The policy turns the
+ *   link on in `authorizerChain`.
  *
  * The contract lives in the tool result details, so a resumed session gets it
  * back, and it ends when the worktree is removed after the PR opens.
@@ -59,8 +61,9 @@ const LINK = "ticket-worktree";
 // stay inside the worktree.
 const ROUTINE = /^(git\s+commit|npm\s+(install|i|ci)|npx)(\s|$)/;
 const PATH_COMMANDS = new Set(["rm", "chmod"]);
-// Characters that make a command mean more than its plain words.
-const UNPLAIN = /[$`~'"\\<>(){}|;&*?[\]!]/;
+// Characters that make a command mean more than its plain words, or more
+// than one command.
+const UNPLAIN = /[$`~'"\\<>(){}|;&*?[\]!#\n\r]/;
 
 interface Contract {
   key: string;
@@ -92,6 +95,9 @@ export default function (pi: ExtensionAPI) {
   let failures = new Map<string, { output: string; count: number }>();
   let sessionCwd = "";
   let disposeLink: (() => void) | undefined;
+  // The full command of each bash call about to run. The permission system
+  // shows the link only the units still asking, not the `cd` before them.
+  const bashCommands = new Map<string, string>();
   // The contract section this run's prompt started with.
   let promptSection: string | undefined;
 
@@ -137,11 +143,38 @@ export default function (pi: ExtensionAPI) {
         return { kind: "defer" };
       }
       const facts = details.accessIntent;
-      if (!facts || facts.surface !== "bash" || facts.floor) return { kind: "defer" };
-      const units = facts.askingUnits ?? facts.matchValues.map((command) => ({ command }));
-      const routine = units.length > 0 && units.every((unit) => !unit.floor && isRoutine(unit.command, current.worktree));
-      return routine ? { kind: "allow" } : { kind: "defer" };
+      if (!facts || facts.surface !== "bash" || facts.floor || facts.askingUnits?.some((unit) => unit.floor)) {
+        return { kind: "defer" };
+      }
+      const command = details.toolCallId ? bashCommands.get(details.toolCallId) : undefined;
+      return command !== undefined && isRoutine(command, current.worktree) ? { kind: "allow" } : { kind: "defer" };
     });
+  }
+
+  pi.on("tool_execution_start", async (event) => {
+    const command = (event.args as { command?: unknown } | undefined)?.command;
+    if (event.toolName === "bash" && typeof command === "string") bashCommands.set(event.toolCallId, command);
+  });
+  pi.on("tool_execution_end", async (event) => {
+    bashCommands.delete(event.toolCallId);
+  });
+
+  /** True when the policy, or the link for this session, runs `command` in the worktree without a prompt. */
+  async function allowedWithoutPrompt(ctx: ExtensionContext, command: string, worktree: string): Promise<boolean> {
+    try {
+      const { getPermissionsService } = await import("@gotgenes/pi-permission-system");
+      const check = getPermissionsService(ctx.sessionManager.getSessionId())?.checkPermission("bash", command);
+      if (check?.state === "allow") return true;
+      return (
+        check?.state === "ask" &&
+        check.floor === undefined &&
+        disposeLink !== undefined &&
+        sameDirectory(sessionCwd, worktree) &&
+        isRoutine(command, worktree)
+      );
+    } catch {
+      return false;
+    }
   }
 
   pi.registerTool({
@@ -275,7 +308,7 @@ export default function (pi: ExtensionAPI) {
       }
     }
 
-    if (await allowedWithoutPrompt(ctx, done)) {
+    if (await allowedWithoutPrompt(ctx, done, worktree)) {
       const run = await pi.exec("bash", ["-c", done], { cwd: worktree, timeout: DONE_TIMEOUT_MS });
       if (run.code !== 0) {
         const output = `${run.stdout}\n${run.stderr}`.trim().slice(-OUTPUT_TAIL);
@@ -306,15 +339,25 @@ export default function (pi: ExtensionAPI) {
   });
 }
 
-/** True for a ROUTINE command, or an `rm` or `chmod` whose every path is inside `worktree`. */
+/**
+ * True when `command`, run in `worktree`, is one plain ROUTINE command, or an
+ * `rm` or `chmod` whose every path is inside `worktree`.
+ */
 function isRoutine(command: string, worktree: string): boolean {
   const text = command.trim();
   if (UNPLAIN.test(text)) return false;
   if (ROUTINE.test(text)) return true;
   const [name, ...args] = text.split(/\s+/);
   if (!PATH_COMMANDS.has(name)) return false;
-  // chmod's first word that is not an option is the mode.
-  const paths = args.filter((arg) => !arg.startsWith("-")).slice(name === "chmod" ? 1 : 0);
+  // Words that start with a dash are options until `--`; every word after it is a path.
+  const operands: string[] = [];
+  let options = true;
+  for (const arg of args) {
+    if (options && arg === "--") options = false;
+    else if (!options || !arg.startsWith("-")) operands.push(arg);
+  }
+  // chmod's first operand is the mode.
+  const paths = operands.slice(name === "chmod" ? 1 : 0);
   return paths.length > 0 && paths.every((path) => inside(resolve(worktree, path), worktree, name === "chmod"));
 }
 
@@ -358,14 +401,4 @@ function addedLinesNaming(diff: string, key: string): string[] {
     else if (line.startsWith("+") && word.test(line.slice(1))) hits.push(`${file}: ${line.slice(1).trim()}`);
   }
   return hits;
-}
-
-/** True only when the permission policy would run `command` without asking. */
-async function allowedWithoutPrompt(ctx: ExtensionContext, command: string): Promise<boolean> {
-  try {
-    const { getPermissionsService } = await import("@gotgenes/pi-permission-system");
-    return getPermissionsService(ctx.sessionManager.getSessionId())?.checkPermission("bash", command).state === "allow";
-  } catch {
-    return false;
-  }
 }

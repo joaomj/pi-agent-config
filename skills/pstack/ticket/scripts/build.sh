@@ -30,6 +30,6 @@ fi
 
 cd "$worktree"
 if [[ $# -eq 2 ]]; then
-  exec pi -p --continue ${model[@]+"${model[@]}"} "$2"
+  exec pi -p --continue ${model[@]+"${model[@]}"} -- "$2"
 fi
 exec pi -p ${model[@]+"${model[@]}"} "Build the approved ticket contract in ${contract}, in this worktree. Follow the Build section of ${skill}."
