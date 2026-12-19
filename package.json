@@ -42,6 +42,7 @@
       "extensions/proton-pass-placeholders.ts",
       "extensions/foreground-limit.ts",
       "extensions/git-no-editor.ts",
+      "extensions/session-auto-name.ts",
       "extensions/shared-rules.ts",
       "extensions/ticket-harness.ts",
       "node_modules/@ff-labs/pi-fff/src/index.ts",
