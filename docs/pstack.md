@@ -20,7 +20,7 @@ ticket from a file or pasted text gets no tracker update at Gate B.
 | Gate | When | You do |
 |---|---|---|
 | A | The agent read the tickets and wrote one contract each: goal, done check, scope, branch, open questions with its picks | Approve or correct them in one reply |
-| B | Every build finished or stopped | Read the catch-up, answer one `open-pr.sh` prompt (push and PR) per finished ticket and the tracker prompts, if any; continue or drop a stopped ticket |
+| B | Every build finished or stopped | Read the catch-up; approve or reject the proposed repository rules, if any; answer one `open-pr.sh` prompt (push and PR) per finished ticket and the tracker prompts, if any; continue or drop a stopped ticket |
 
 The run ends when the PR is open. CI, review, and the merge are yours.
 `open-pr.sh` never force-pushes.
@@ -52,6 +52,11 @@ While a contract holds, the harness also:
 
 Before Gate B, one `reviewer` subagent reads each diff with no memory of
 writing it. The build fixes each kept finding before the PR opens.
+
+At Gate B the agent also proposes lines for the repository's `AGENTS.md`, from
+review findings and your Gate A corrections that show a repository convention
+a future agent would miss again. Each line you approve lands as its own commit
+in the ticket's PR.
 
 Between gates the agent makes every choice it can undo, gives its reason in
 the commit message, and lists it at the next gate. Answer several numbered questions in one line,

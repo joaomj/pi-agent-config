@@ -84,8 +84,7 @@ When a build reports its done check passing, review its diff as
 `../review-ticket/SKILL.md` steps 2 and 3 describe, with the approved contract
 as the criteria and `git diff origin/<base>...HEAD` as the diff, in the
 worktree. Send the kept findings back with `scripts/build.sh <worktree>
-"<findings>"`, to be fixed as bug fixes: a test that fails first, then the
-fix, in a new commit. One review per ticket; a fix round does not get a
+"<findings>"`, to be fixed in a new commit. One review per ticket; a fix round does not get a
 second review. Keep every dropped finding and its reason for Gate B.
 
 A build that stops on its time budget, a repeated failure, or a blocker goes
@@ -99,6 +98,15 @@ when the ticket lives in a tracker this session can write, the change you
 propose there: comment text with the PR link and target status. For a stopped
 ticket, the calls are to continue it for another budget, with
 `scripts/build.sh <worktree> "<instructions>"`, or to drop it.
+
+Also propose repository rules. Look at the kept review findings and the
+operator's corrections at Gate A. For each one that shows a convention of the
+repository that a future agent would miss again, propose one line for the
+repository's agent instruction file (`AGENTS.md`, or the file it already
+uses). Skip one-off bugs and anything its guidance already says. Each
+proposal is a numbered call with the exact line. When there are proposals,
+end the turn after the catch-up. Commit each approved line in its ticket's
+worktree as its own commit, then continue below.
 
 Then, in each finished ticket's worktree, run
 `scripts/open-pr.sh <base> <title> <body-file>`, which pushes and opens the PR
@@ -120,8 +128,7 @@ When the budget is spent, tool calls stop and you reply with a catch-up.
 
 Run the done check on the real artifact. A verification skill for this
 repository, when one exists, is the proof surface. For a bug, reproduce it on
-the surface where users meet it before you change code; when it has a cheap
-local test, commit the failing test before the fix. The `scout` subagent is
+the surface where users meet it before you change code. The `scout` subagent is
 available when a large codebase, log, or thread would crowd your context.
 
 A command the permission policy asks about is denied in this run. Work
