@@ -49,8 +49,6 @@ My rules, prompt templates, skills, and extensions for the
   [`proton-pass`](skills/tooling/proton-pass/SKILL.md) skill.
 - **Fast search.** [`@ff-labs/pi-fff`](https://www.npmjs.com/package/@ff-labs/pi-fff)
   adds indexed file and content search.
-- **Visibility.** The [Claude usage](extensions/claude-usage/index.ts) extension
-  shows the Claude subscription quota in the footer.
 - **Your own browser.** The [`user-browser`](skills/tooling/user-browser/SKILL.md)
   skill lets the agent read and operate your Chrome or Brave, with your
   logins, through the bundled [browse](https://github.com/anomalyco/browse)
@@ -86,14 +84,6 @@ of one extension stop Pi from starting.
 You can also hand the job to your agent: *"Install
 github.com/joaomj/pi-agent-config by following docs/install.md."* It checks
 each step and asks you where a decision is needed.
-
-## Opt-in add-ons
-
-These need a decision or extra software from you, so the package does not
-bundle them. [Add-ons](docs/add-ons.md) has the setup steps.
-
-- **Claude subscription transport**: use a paid Claude plan through the Claude
-  Code login.
 
 ## Update and remove
 

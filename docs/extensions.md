@@ -1,7 +1,7 @@
 # Extensions in use
 
-This catalog describes the third-party packages that this package bundles and
-the opt-in add-ons. [Install and upgrade](install.md) has the install steps. Review a
+This catalog describes the third-party packages that this package bundles.
+[Install and upgrade](install.md) has the install steps. Review a
 package's source before you install it: extensions run code with your local
 permissions. Provider settings, MCP connections, and credentials are not shared.
 
@@ -101,17 +101,6 @@ interactive session. In print mode (`pi -p`) nothing serves the request, so it
 is denied. The package does not load its prompt templates or its
 `council-mode` skill.
 
-### Claude usage footer
-
-[Claude usage](../extensions/claude-usage/index.ts) shows remaining Claude subscription quota (5-hour and weekly windows) in
-the footer, with a `/claude-account` picker when several Claude logins exist on
-the machine.
-
-It reads the login that Claude Code owns: `~/.claude/.credentials.json`, or the
-macOS login keychain item `Claude Code-credentials`. The Claude DirectSDK transport
-uses the same login. Packages that read Pi's `anthropic` OAuth login report no
-Claude usage while DirectSDK is the active provider.
-
 ### User browser
 
 [`@opencode/browse`](https://github.com/anomalyco/browse) 0.1.5 provides the
@@ -125,19 +114,6 @@ steps to pair a browser on this computer or over Tailscale. It needs Node.js 22
 or later and a Chromium-based browser. It adds no tools, so it costs nothing
 until a task loads the skill.
 
-## Opt-in add-ons
-
-These need a decision or software from the user, so the package does not bundle
-them. [Add-ons](add-ons.md) has the install steps.
-
-### Claude subscription transport
-
-[Pi Claude DirectSDK](https://github.com/joaomj/pi-claude-directsdk) is an
-optional provider extension. It needs a paid Claude plan, a Claude Code CLI in
-the qualified range (`>=2.1.263 <2.2.0`), and a Claude Code login. Installing
-the package alone does not configure or authenticate a provider. It stays a
-standalone repository with its own issues and tag-driven releases.
-
 ## Evaluated and not installed
 
 These were reviewed and deliberately left out. Reasons are recorded so the
@@ -146,10 +122,8 @@ evaluation is not repeated without new evidence:
 - `@narumitw/pi-usage`: provider quota dashboard. Left out: version 0.68.1 has no
   Anthropic provider. Other packages with Anthropic support (`@sreetej510/pi-usage`,
   `@llblab/pi-claude-usage`, `@hk_net/pi-usage-bars`) read Pi's `anthropic` OAuth
-  login. The Claude DirectSDK transport uses the Claude Code login instead, so
-  those packages report no Claude usage in this setup. `@j3pf/piquota` reads the
-  Claude Code credentials file but not the macOS keychain item that holds the login
-  here.
+  login, and no Claude subscription is configured here. `@j3pf/piquota` reads the
+  Claude Code credentials file, which this setup no longer keeps.
 - `@open-plan-annotator/pi-extension`: visual plan annotation in the browser.
   Skipped: high interaction friction for a step the local plan workflow already covers.
 - `pi-powerline-footer`: powerline status bar and editor chrome. Skipped: heaviest
