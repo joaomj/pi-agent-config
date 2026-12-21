@@ -78,7 +78,6 @@ versions.lock
 !/extensions/shared-rules.ts
 !/extensions/ticket-harness.ts
 !/extensions/deadline.mjs
-!/extensions/claude-usage/
 !/extensions/proton-pass-placeholders.ts
 /telemetry.json.example
 /.env.example

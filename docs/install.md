@@ -48,11 +48,7 @@ the same tool.
    has two entries for this package and one of them is stale: keep the one
    you update, and remove the other with `pi remove <source>`.
 
-3. Ask the user whether they want the
-   [Claude subscription transport](add-ons.md#claude-subscription-transport).
-   It is not required.
-
-4. Restart Pi. Running sessions do not load the package.
+3. Restart Pi. Running sessions do not load the package.
 
 ## Upgrade from an older version
 
@@ -88,8 +84,9 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    entry also removes any filter such as `"extensions": []` that turned off
    its extensions.
 
-   Keep `npm:@gotgenes/pi-permission-system` and `pi-claude-directsdk`. They
-   are the opt-in add-ons and are not bundled. Remove `npm:pi-browser-use`:
+   Keep `npm:@gotgenes/pi-permission-system`: it is an opt-in add-on and is
+   not bundled. Remove `pi-claude-directsdk` if listed: it is discontinued
+   and no longer offered. Remove `npm:pi-browser-use`:
    the bundled `user-browser` skill replaces it.
 
 3. Run `pi list` again. None of the packages removed in step 2 appear.
@@ -150,13 +147,13 @@ copy the files in `~/pi-agent-config-backup/` back to `~/.pi/agent/`, extract
 ## Turn off one part
 
 Replace the package entry in `~/.pi/agent/settings.json` with the object form
-and exclude what you do not want. For example, to drop the Claude quota footer:
+and exclude what you do not want. For example, to drop session auto-naming:
 
 ```json
 {
   "source": "git:github.com/joaomj/pi-agent-config@v0.14.0",
   "extensions": [
-    "!extensions/claude-usage/**"
+    "!extensions/session-auto-name.ts"
   ]
 }
 ```

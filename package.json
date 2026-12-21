@@ -46,7 +46,6 @@
       "extensions/shared-rules.ts",
       "extensions/ticket-harness.ts",
       "node_modules/@ff-labs/pi-fff/src/index.ts",
-      "extensions/claude-usage/index.ts",
       "node_modules/pi-bg-bash/src/index.ts",
       "node_modules/pi-subagents/bundle/index.js"
     ]
