@@ -157,6 +157,8 @@ touch "${repo}/scratch" "${repo}/scratch2" "${work}/outside" "${work}/outside-mo
 chmod 600 "${work}/outside-ref"; chmod 755 "${work}/ref755"
 touch "${work}/outside-slash" "${work}/outside-model2"; chmod 600 "${work}/outside-model2"
 mkdir "${repo}/keepdir" "${repo}/-"
+mkdir "${work}/fakepkg"
+printf '{"name":"fakepkg","version":"1.0.0"}\n' > "${work}/fakepkg/package.json"
 ln -s "${work}/outside-model2" "${repo}/keepdir/model-link"
 ln -s "${work}" "${repo}/up"
 ln -s "${work}/outside-mode" "${repo}/mode-link"
@@ -164,7 +166,8 @@ run "[$(contract true T-5), $(bash_step 'rm scratch'), $(bash_step 'rmdir keepdi
   $(bash_step 'rm up/outside'), $(bash_step 'chmod 755 mode-link'), $(bash_step 'rm -r .'), $(bash_step "cd ${work} && rm outside-cd"),
   $(bash_step 'rm scratch -- -/../../outside'), $(bash_step 'rm up/../outside-dotdot'),
   $(bash_step "chmod --reference=${work}/ref755 ${work}/outside-ref scratch2"),
-  $(bash_step 'rm -rf up/'), $(bash_step 'chmod -RL 755 keepdir'), {\"text\":\"Finished.\"}]"
+  $(bash_step 'rm -rf up/'), $(bash_step 'chmod -RL 755 keepdir'),
+  $(bash_step "npm install -g --prefix ${work}/pp ${work}/fakepkg"), {\"text\":\"Finished.\"}]"
 [[ -e "${repo}/scratch" ]] && die "link: a routine rm in the worktree did not run"
 [[ -e "${work}/outside" ]] || die "link: an rm outside the worktree ran without a prompt"
 [[ "$(stat -f %Lp "${work}/outside-mode" 2>/dev/null || stat -c %a "${work}/outside-mode")" != 755 ]] \
@@ -173,6 +176,7 @@ run "[$(contract true T-5), $(bash_step 'rm scratch'), $(bash_step 'rmdir keepdi
 [[ -e "${work}/outside-cd" ]] || die "link: cd out of the worktree, then rm, ran without a prompt"
 [[ -e "${work}/outside" ]] || die "link: a dash path after -- that leaves the worktree ran without a prompt"
 [[ -e "${work}/outside-dotdot" ]] || die "link: an rm through a symlink/.. path outside the worktree ran without a prompt"
+[[ ! -e "${work}/pp" ]] || die "link: an npm install -g/--prefix outside the worktree ran without a prompt"
 [[ -e "${work}/outside-slash" ]] || die "link: an rm -rf through a trailing-slash symlink outside the worktree ran without a prompt"
 [[ "$(stat -f %Lp "${work}/outside-model2" 2>/dev/null || stat -c %a "${work}/outside-model2")" != 755 ]] \
   || die "link: a recursive chmod -L through a symlink outside the worktree ran without a prompt"
