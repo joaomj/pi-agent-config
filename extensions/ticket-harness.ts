@@ -350,13 +350,20 @@ function isRoutine(command: string, worktree: string): boolean {
   const [name, ...args] = text.split(/\s+/);
   if (!PATH_COMMANDS.has(name)) return false;
   // Words that start with a dash are options until `--`; every word after it is a path.
+  // Long options are not routine: `--reference=...` would otherwise masquerade as
+  // chmod's mode operand and smuggle its target past the check below.
   const operands: string[] = [];
   let options = true;
   for (const arg of args) {
     if (options && arg === "--") options = false;
+    else if (options && arg.startsWith("--")) return false;
     else if (!options || !arg.startsWith("-")) operands.push(arg);
   }
+  // A `..` segment can step out through a symlink (`link/../target`); resolving
+  // it lexically first would hide the escape, so such paths are never routine.
+  if (operands.some((path) => path.split("/").includes(".."))) return false;
   // chmod's first operand is the mode.
+  if (name === "chmod" && !/^(?:[0-7]{3,4}|[augo]*[=+-][rwxXstugo]*)$/.test(operands[0] ?? "")) return false;
   const paths = operands.slice(name === "chmod" ? 1 : 0);
   return paths.length > 0 && paths.every((path) => inside(resolve(worktree, path), worktree, name === "chmod"));
 }
