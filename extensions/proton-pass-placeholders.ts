@@ -52,13 +52,14 @@ function segments(command: string): string[][] {
     // An unquoted `#` at a word start comments out the rest of the line.
     if (char === "#" && token === "") {
       const end = command.indexOf("\n", i);
+      cut();
       i = end === -1 ? command.length : end;
       continue;
     }
     if (char === "'" || char === '"') { quote = char; token += char; continue; }
     if (char === "\\") { token += command.slice(i, i + 2); i++; continue; }
     if (char === "$" && command[i + 1] === "(") { cut(); i++; continue; }
-    if (";|&\n`()".includes(char)) { cut(); continue; }
+    if (";|&\n`(){}".includes(char)) { cut(); continue; }
     if (/\s/.test(char)) { flush(); continue; }
     token += char;
   }
@@ -94,6 +95,7 @@ function commandIndex(words: string[]): number {
   for (;;) {
     const word = words[i];
     if (word === undefined) return -1;
+    if (["!", "then", "else", "elif", "do"].includes(word)) { i++; continue; }
     if (/^[A-Za-z_]\w*=/.test(word)) { i++; continue; }
     const baseOf = (w: string) => w.slice(w.lastIndexOf("/") + 1);
     if (baseOf(word) === "env") {
@@ -160,6 +162,13 @@ function directPassCli(command: string): string | undefined {
     // A shell `-c` (alone or in a flag cluster like `-lc`) runs the inner
     // command as its own segment.
     const shell = name.slice(name.lastIndexOf("/") + 1);
+    if (shell === "eval" && directPassCli(words.slice(at + 1).join(" "))) return refused();
+    if (["bash", "sh", "zsh"].includes(shell)) {
+      for (let k = at + 1; k < words.length; k++) {
+        if (words[k] === "<<<" && words[k + 1] && directPassCli(words[k + 1])) return refused();
+        if (words[k].startsWith("<<<") && words[k].length > 3 && directPassCli(words[k].slice(3))) return refused();
+      }
+    }
     if (["bash", "sh", "zsh"].includes(shell)) {
       for (let k = at + 1; k < words.length; k++) {
         if (words[k] === "--") break;

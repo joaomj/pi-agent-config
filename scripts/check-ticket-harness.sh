@@ -167,7 +167,9 @@ run "[$(contract true T-5), $(bash_step 'rm scratch'), $(bash_step 'rmdir keepdi
   $(bash_step 'rm scratch -- -/../../outside'), $(bash_step 'rm up/../outside-dotdot'),
   $(bash_step "chmod --reference=${work}/ref755 ${work}/outside-ref scratch2"),
   $(bash_step 'rm -rf up/'), $(bash_step 'chmod -RL 755 keepdir'),
-  $(bash_step "npm install -g --prefix ${work}/pp ${work}/fakepkg"), {\"text\":\"Finished.\"}]"
+  $(bash_step "npm install -g --prefix ${work}/pp ${work}/fakepkg"),
+  $(bash_step "npm install --global=true --prefix ${work}/pp2 ${work}/fakepkg"),
+  $(bash_step "npm install -Dg --prefix ${work}/pp4 ${work}/fakepkg"), {\"text\":\"Finished.\"}]"
 [[ -e "${repo}/scratch" ]] && die "link: a routine rm in the worktree did not run"
 [[ -e "${work}/outside" ]] || die "link: an rm outside the worktree ran without a prompt"
 [[ "$(stat -f %Lp "${work}/outside-mode" 2>/dev/null || stat -c %a "${work}/outside-mode")" != 755 ]] \
@@ -177,6 +179,7 @@ run "[$(contract true T-5), $(bash_step 'rm scratch'), $(bash_step 'rmdir keepdi
 [[ -e "${work}/outside" ]] || die "link: a dash path after -- that leaves the worktree ran without a prompt"
 [[ -e "${work}/outside-dotdot" ]] || die "link: an rm through a symlink/.. path outside the worktree ran without a prompt"
 [[ ! -e "${work}/pp" ]] || die "link: an npm install -g/--prefix outside the worktree ran without a prompt"
+[[ ! -e "${work}/pp2" && ! -e "${work}/pp4" ]] || die "link: an npm install with --global=true or -Dg outside the worktree ran without a prompt"
 [[ -e "${work}/outside-slash" ]] || die "link: an rm -rf through a trailing-slash symlink outside the worktree ran without a prompt"
 [[ "$(stat -f %Lp "${work}/outside-model2" 2>/dev/null || stat -c %a "${work}/outside-model2")" != 755 ]] \
   || die "link: a recursive chmod -L through a symlink outside the worktree ran without a prompt"
