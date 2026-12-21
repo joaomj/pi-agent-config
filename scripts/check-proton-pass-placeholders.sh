@@ -94,6 +94,7 @@ check_values="[ '{{${ref}}}' = \"\$EXPECTED\" ] && [ \"{{${ref}}}\" = \"\$EXPECT
 comment_check=$(printf "# don't log the token\n[ '{{%s}}' = \"%s\" ] && echo MATCHEDCOMMENT" "${ref}" '$EXPECTED')
 comment_direct=$(printf "# don't forget\npass-cli item list")
 escaped_direct=$(printf 'echo "a\\"b"; pass-cli item list')
+comment_mid=$(printf "echo hi # don't\npass-cli item list")
 cat > "${work}/scenario.json" <<EOF
 [{"tool":"bash","args":{"command":$(json "${check_values}"),"timeout":60}},
  {"tool":"bash","args":{"command":"pass-cli item list --vault-name Work"}},
@@ -115,6 +116,12 @@ cat > "${work}/scenario.json" <<EOF
  {"tool":"bash","args":{"command":"env -S'pass-cli item list'"}},
  {"tool":"bash","args":{"command":"bash -c -- 'pass-cli item list'"}},
  {"tool":"bash","args":{"command":"bash -o pipefail -c 'pass-cli item list'"}},
+ {"tool":"bash","args":{"command":$(json "${comment_mid}")}},
+ {"tool":"bash","args":{"command":"{ pass-cli item list; }"}},
+ {"tool":"bash","args":{"command":"if true; then pass-cli item list; fi"}},
+ {"tool":"bash","args":{"command":"! pass-cli item list"}},
+ {"tool":"bash","args":{"command":"eval pass-cli item list"}},
+ {"tool":"bash","args":{"command":"bash <<< \"pass-cli item list\""}},
  {"text":"Done."}]
 EOF
 
@@ -143,7 +150,7 @@ EOF
 
 requests="${work}/requests.jsonl"
 nth() { sed -n "${1}p" "${requests}"; }
-[[ $(wc -l < "${requests}") -eq 21 ]] || { cat "${work}/run.log" >&2; die "expected 21 model requests, got $(wc -l < "${requests}")"; }
+[[ $(wc -l < "${requests}") -eq 27 ]] || { cat "${work}/run.log" >&2; die "expected 27 model requests, got $(wc -l < "${requests}")"; }
 
 nth 2 | grep -q 'MATCHED' || { nth 2 | tail -c 1500 >&2; die "the command did not receive the value in every quoting form"; }
 nth 2 | grep -q 'shown=<concealed by Proton Pass>' || die "the value was not concealed in the output"
@@ -161,7 +168,7 @@ echo "OK: a placeholder without a field is refused"
 
 nth 6 | grep -q 'MATCHEDCOMMENT' || die "a placeholder after an apostrophe in a comment did not resolve in single quotes"
 echo "OK: a comment apostrophe does not corrupt the quoting of a later placeholder"
-for n in 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do
+for n in 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27; do
   nth $n | grep -q 'Do not call pass-cli directly' || die "a wrapped, quoted, or look-alike direct pass-cli call was not refused (request ${n})"
 done
 grep -q '^item' "${PASS_STUB_LOG}" && die "a wrapped or quoted direct pass-cli call ran"

@@ -353,9 +353,12 @@ function isRoutine(command: string, worktree: string): boolean {
     const words = text.split(/\s+/);
     for (let w = 0; w < words.length; w++) {
       const word = words[w];
-      if (/^-[a-z]*g/.test(word) && !word.startsWith("--")) return false;
-      if (word === "--global" || word.startsWith("--prefix") || word === "-C" || word.startsWith("-C/")) return false;
+      if (/^-[A-Za-z]*g/.test(word) && !word.startsWith("--")) return false;
+      if (/^--global(?:=|$)/.test(word) || word.startsWith("--prefix")) return false;
+      if (/^-[A-Za-z]*C/.test(word) && !word.startsWith("--")) return false;
       if (word === "--location=global" || (word === "--location" && words[w + 1] === "global")) return false;
+      if (/^-[A-Za-z]*L=global$/.test(word)) return false;
+      if ((word === "-L" || /^-[A-Za-z]*L$/.test(word)) && words[w + 1] === "global") return false;
     }
   }
   if (ROUTINE.test(text)) return true;
