@@ -84,7 +84,8 @@ function commandIndex(words: string[]): number {
     const word = words[i];
     if (word === undefined) return -1;
     if (/^[A-Za-z_]\w*=/.test(word)) { i++; continue; }
-    if (word === "env") {
+    const baseOf = (w: string) => w.slice(w.lastIndexOf("/") + 1);
+    if (baseOf(word) === "env") {
       i++;
       while (words[i] !== undefined && (words[i].startsWith("-") || /^[A-Za-z_]\w*=/.test(words[i]))) {
         const flag = words[i++];
@@ -92,7 +93,7 @@ function commandIndex(words: string[]): number {
       }
       continue;
     }
-    if (word === "timeout") {
+    if (baseOf(word) === "timeout") {
       i++;
       while (words[i] !== undefined && words[i].startsWith("-")) {
         const flag = words[i++];
@@ -101,19 +102,21 @@ function commandIndex(words: string[]): number {
       i++; // the duration operand
       continue;
     }
-    if (word === "sudo") {
+    if (baseOf(word) === "sudo") {
       i++;
       while (words[i] !== undefined && words[i].startsWith("-")) {
         const flag = words[i++];
-        if (["-u", "-g", "-h", "-p", "-r", "-t"].includes(flag)) i++;
+        if (["-u", "-g", "-h", "-p", "-r", "-t", "-C"].includes(flag)) i++;
       }
       continue;
     }
-    if (word === "command" || word === "exec" || word === "nohup" || word === "time") {
+    const wrapper = baseOf(word);
+    if (wrapper === "command" || wrapper === "exec" || wrapper === "nohup" || wrapper === "time") {
       i++;
       while (words[i] !== undefined && words[i].startsWith("-")) {
-        if (word === "command" && (words[i] === "-v" || words[i] === "-V")) return -1;
-        i++;
+        if (wrapper === "command" && (words[i] === "-v" || words[i] === "-V")) return -1;
+        const flag = words[i++];
+        if (wrapper === "exec" && flag === "-a") i++;
       }
       continue;
     }
@@ -129,12 +132,30 @@ function directPassCli(command: string): string | undefined {
     "belongs in your command; the value is filled in when it runs and hidden in the output.";
   for (const segment of segments(command)) {
     const words = segment.map(unquote);
+    // `env -S <string>` and `--split-string=<string>` execute the string.
+    for (let w = 0; w < words.length; w++) {
+      if (words[w].endsWith("/env") || words[w] === "env") {
+        for (let k = w + 1; k < words.length; k++) {
+          if (words[k] === "-S" && words[k + 1] && directPassCli(words[k + 1])) return refused();
+          if (words[k].startsWith("--split-string=") && directPassCli(words[k].slice("--split-string=".length))) return refused();
+        }
+      }
+    }
     const at = commandIndex(words);
     if (at === -1) continue;
     const name = words[at];
-    // A shell `-c` runs the inner command as its own segment.
-    if (["bash", "sh", "zsh"].includes(name) && words[at + 1] === "-c" && words[at + 2]) {
-      if (directPassCli(words[at + 2])) return refused();
+    // A shell `-c` (alone or in a flag cluster like `-lc`) runs the inner
+    // command as its own segment.
+    const shell = name.slice(name.lastIndexOf("/") + 1);
+    if (["bash", "sh", "zsh"].includes(shell)) {
+      for (let k = at + 1; k < words.length; k++) {
+        if (words[k] === "--") break;
+        if (/^-[A-Za-z]*c[A-Za-z]*$/.test(words[k]) && words[k + 1]) {
+          if (directPassCli(words[k + 1])) return refused();
+          break;
+        }
+        if (!words[k].startsWith("-")) break;
+      }
       continue;
     }
     const base = name.slice(name.lastIndexOf("/") + 1);

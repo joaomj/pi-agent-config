@@ -102,6 +102,12 @@ cat > "${work}/scenario.json" <<EOF
  {"tool":"bash","args":{"command":"timeout 5 pass-cli item list"}},
  {"tool":"bash","args":{"command":"pass-cli info-leak"}},
  {"tool":"bash","args":{"command":"'pass-cli' item list"}},
+ {"tool":"bash","args":{"command":"/bin/bash -c 'pass-cli item list'"}},
+ {"tool":"bash","args":{"command":"bash -lc 'pass-cli item list'"}},
+ {"tool":"bash","args":{"command":"env -S 'pass-cli item list'"}},
+ {"tool":"bash","args":{"command":"sudo -C 3 pass-cli item list"}},
+ {"tool":"bash","args":{"command":"exec -a foo pass-cli item list"}},
+ {"tool":"bash","args":{"command":"/usr/bin/env pass-cli item list"}},
  {"text":"Done."}]
 EOF
 
@@ -130,7 +136,7 @@ EOF
 
 requests="${work}/requests.jsonl"
 nth() { sed -n "${1}p" "${requests}"; }
-[[ $(wc -l < "${requests}") -eq 10 ]] || { cat "${work}/run.log" >&2; die "expected 10 model requests, got $(wc -l < "${requests}")"; }
+[[ $(wc -l < "${requests}") -eq 16 ]] || { cat "${work}/run.log" >&2; die "expected 16 model requests, got $(wc -l < "${requests}")"; }
 
 nth 2 | grep -q 'MATCHED' || { nth 2 | tail -c 1500 >&2; die "the command did not receive the value in every quoting form"; }
 nth 2 | grep -q 'shown=<concealed by Proton Pass>' || die "the value was not concealed in the output"
@@ -148,7 +154,7 @@ echo "OK: a placeholder without a field is refused"
 
 nth 6 | grep -q 'MATCHEDCOMMENT' || die "a placeholder after an apostrophe in a comment did not resolve in single quotes"
 echo "OK: a comment apostrophe does not corrupt the quoting of a later placeholder"
-for n in 7 8 9 10; do
+for n in 7 8 9 10 11 12 13 14 15 16; do
   nth $n | grep -q 'Do not call pass-cli directly' || die "a wrapped, quoted, or look-alike direct pass-cli call was not refused (request ${n})"
 done
 grep -q '^item' "${PASS_STUB_LOG}" && die "a wrapped or quoted direct pass-cli call ran"

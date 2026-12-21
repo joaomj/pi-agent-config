@@ -357,8 +357,12 @@ function isRoutine(command: string, worktree: string): boolean {
   for (const arg of args) {
     if (options && arg === "--") options = false;
     else if (options && arg.startsWith("--")) return false;
+    else if (options && name === "chmod" && /^-[A-Za-z]*[LH]/.test(arg)) return false;
     else if (!options || !arg.startsWith("-")) operands.push(arg);
   }
+  // A trailing slash (or `/.`) dereferences a symlink operand: `rm -rf link/`
+  // deletes the target's contents, not the link, so such operands are never routine.
+  if (operands.some((path) => /\/\.?$/.test(path))) return false;
   // A `..` segment can step out through a symlink (`link/../target`); resolving
   // it lexically first would hide the escape, so such paths are never routine.
   if (operands.some((path) => path.split("/").includes(".."))) return false;
