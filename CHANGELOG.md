@@ -2,6 +2,36 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.15.0] - 2026-12-21
+
+### Changed
+
+- Fix the fourth release review round
+- Fix the third release review round
+- Fix the second release review round
+- Fix the release review P1 and P2 findings
+- ci: sync auto-assign workflow (pull_request_target policy)
+- ci: switch auto-assign to a self-contained workflow
+- ci: auto-assign opened pull requests to maintainer
+- Remove Claude DirectSDK, Claude Code usage footer, and set 250k context
+- ci: add Dependabot configuration
+- Add the AI review workflow
+- Read model requests with here-strings in the harness check, not pipes into grep -q
+- Judge the whole bash command in the ticket-worktree link, and pass build messages after --
+- Drop the test-first ritual from the ticket flow and propose repo rules at Gate B
+- Let the session's model write the session title
+- Name each session after its first prompt
+- Record how to continue a terminal session from the phone
+- Record the open work on the ticket flow
+- Build approved tickets unattended, in a batch, within a budget
+- Trim rules, prompts, and skills that current models no longer need
+- Move the operator's pass-cli references out of the proton-pass skill
+- Give the bash tool description the real background limit
+- Watch the release review run this dispatch created
+- Review every release before it exists
+- Let the agent use Proton Pass secrets through placeholders it never sees resolved
+- Add chat-prose: Slack and chat messages in the user's own voice
+
 ## [v0.14.0] - 2026-12-08
 
 ### Changed
