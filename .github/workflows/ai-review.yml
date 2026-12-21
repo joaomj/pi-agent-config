@@ -14,7 +14,13 @@ jobs:
   ai-review:
     # Other comments skip the job here, so they never queue behind or cancel a
     # running review.
-    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/review')
+    if: >-
+      github.event.issue.pull_request &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+      (github.event.comment.body == '/review' ||
+       startsWith(github.event.comment.body, '/review ') ||
+       startsWith(github.event.comment.body, "/review\t") ||
+       startsWith(github.event.comment.body, "/review\n"))
     concurrency:
       group: ai-review-${{ github.event.issue.number }}
       cancel-in-progress: true
