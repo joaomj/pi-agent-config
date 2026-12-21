@@ -346,6 +346,18 @@ export default function (pi: ExtensionAPI) {
 function isRoutine(command: string, worktree: string): boolean {
   const text = command.trim();
   if (UNPLAIN.test(text)) return false;
+  // `npm install` is routine only as a local install: flags that target a
+  // global or external prefix (`-g`, `--global`, `--prefix`, `-C`,
+  // `--location=global`) mutate directories outside the worktree.
+  if (/^npm\s+(?:install|i|ci)(?:\s|$)/.test(text)) {
+    const words = text.split(/\s+/);
+    for (let w = 0; w < words.length; w++) {
+      const word = words[w];
+      if (/^-[a-z]*g/.test(word) && !word.startsWith("--")) return false;
+      if (word === "--global" || word.startsWith("--prefix") || word === "-C" || word.startsWith("-C/")) return false;
+      if (word === "--location=global" || (word === "--location" && words[w + 1] === "global")) return false;
+    }
+  }
   if (ROUTINE.test(text)) return true;
   const [name, ...args] = text.split(/\s+/);
   if (!PATH_COMMANDS.has(name)) return false;

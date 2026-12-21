@@ -43,9 +43,16 @@ function segments(command: string): string[][] {
   const cut = () => { flush(); if (tokens.length) out.push(tokens); tokens = []; };
   for (let i = 0; i < command.length; i++) {
     const char = command[i];
+    if (quote === '"' && char === "\\") { token += command.slice(i, i + 2); i++; continue; }
     if (quote) {
       token += char;
       if (char === quote) quote = "";
+      continue;
+    }
+    // An unquoted `#` at a word start comments out the rest of the line.
+    if (char === "#" && token === "") {
+      const end = command.indexOf("\n", i);
+      i = end === -1 ? command.length : end;
       continue;
     }
     if (char === "'" || char === '"') { quote = char; token += char; continue; }
@@ -62,14 +69,18 @@ function segments(command: string): string[][] {
 // The word with its quotes removed, as the shell would pass it on.
 function unquote(token: string): string {
   let out = "";
+  let quote: "" | "'" | '"' = "";
   for (let i = 0; i < token.length; i++) {
     const char = token[i];
-    if (char === "'" || char === '"') {
-      const end = token.indexOf(char, i + 1);
-      if (end === -1) return out + token.slice(i + 1);
-      out += token.slice(i + 1, end);
-      i = end;
-    } else if (char === "\\") out += token[++i] ?? "";
+    if (quote === '"') {
+      if (char === "\\") out += token[++i] ?? "";
+      else if (char === '"') quote = "";
+      else out += char;
+    } else if (quote === "'") {
+      if (char === "'") quote = "";
+      else out += char;
+    } else if (char === "'" || char === '"') quote = char;
+    else if (char === "\\") out += token[++i] ?? "";
     else out += char;
   }
   return out;
@@ -137,6 +148,8 @@ function directPassCli(command: string): string | undefined {
       if (words[w].endsWith("/env") || words[w] === "env") {
         for (let k = w + 1; k < words.length; k++) {
           if (words[k] === "-S" && words[k + 1] && directPassCli(words[k + 1])) return refused();
+          if (words[k].startsWith("-S") && words[k].length > 2 && directPassCli(words[k].slice(2))) return refused();
+          if (words[k] === "--split-string" && words[k + 1] && directPassCli(words[k + 1])) return refused();
           if (words[k].startsWith("--split-string=") && directPassCli(words[k].slice("--split-string=".length))) return refused();
         }
       }
@@ -150,9 +163,16 @@ function directPassCli(command: string): string | undefined {
     if (["bash", "sh", "zsh"].includes(shell)) {
       for (let k = at + 1; k < words.length; k++) {
         if (words[k] === "--") break;
-        if (/^-[A-Za-z]*c[A-Za-z]*$/.test(words[k]) && words[k + 1]) {
-          if (directPassCli(words[k + 1])) return refused();
+        if (/^-[A-Za-z]*c[A-Za-z]*$/.test(words[k])) {
+          let script = words[k + 1];
+          if (script === "--") script = words[k + 2];
+          if (script && directPassCli(script)) return refused();
           break;
+        }
+        // Options that take an argument of their own come before `-c`.
+        if (["-o", "-O", "--rcfile", "--init-file"].includes(words[k]) || words[k].startsWith("--rcfile=") || words[k].startsWith("--init-file=")) {
+          if (!words[k].includes("=")) k++;
+          continue;
         }
         if (!words[k].startsWith("-")) break;
       }
