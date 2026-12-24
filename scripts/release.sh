@@ -96,3 +96,4 @@ gh release create "${tag}" --title "${tag}" --generate-notes
 
 note "Released ${tag}"
 printf '  Users update with: pi install git:github.com/joaomj/pi-agent-config@%s\n' "${tag}"
+printf '  On a machine that also loads this package from a local path (pi list shows it), remove that entry first; having both stops Pi from starting.\n'

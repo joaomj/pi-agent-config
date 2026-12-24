@@ -24,6 +24,11 @@ the same tool.
 
 ## New install
 
+0. Check for an existing entry first: `pi list`. If `pi-agent-config` is
+   already listed from a local path (a development checkout), remove that
+   entry before installing here — a local path and a git install are two
+   separate entries, and having both stops Pi from starting.
+
 1. Install the package:
 
    ```bash

@@ -84,9 +84,12 @@ each step and asks you where a decision is needed.
 
 ## Update and remove
 
-- Update: run the install command with a newer tag. Read
-  [CHANGELOG.md](CHANGELOG.md) first. A git source replaces the older tag; a
-  local path stays a separate entry, so remove one of the two.
+- Update: first run `pi list`. If `pi-agent-config` is listed from a local
+  path (a development checkout), remove that entry with
+  `pi remove <the path shown>`, then install the newer tag — a local path and
+  a git install are separate entries, and having both stops Pi from starting.
+  If it is listed from git, installing a newer tag replaces it. Read
+  [CHANGELOG.md](CHANGELOG.md) first.
 - Roll back: install an older tag the same way.
 - Remove: `pi remove git:github.com/joaomj/pi-agent-config`. This also removes
   the bundled packages.
