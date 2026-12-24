@@ -172,7 +172,7 @@ grep -qiF "pi remove '${repo_root}'" <<<"${dup_out}" \
 # drops the skill instead of failing the run. Validate the installed skills
 # with Pi's own loader, since neither --help nor print mode reports skill
 # diagnostics on every supported Pi version.
-node - "${PI_CODING_AGENT_DIR}/git/package.test/pi-agent-config" <<'NODEEOF' || die "a shipped skill has unparseable frontmatter (see above)"
+node - "${PI_CODING_AGENT_DIR}/git/github.com/package.test/pi-agent-config" <<'NODEEOF' || die "a shipped skill has unparseable frontmatter (see above)"
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
