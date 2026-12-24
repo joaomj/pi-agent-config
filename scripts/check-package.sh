@@ -162,19 +162,49 @@ const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
 settings.packages = [...(settings.packages ?? []), extra];
 writeFileSync(settingsPath, `${JSON.stringify(settings)}\n`);
 NODEEOF
-dup_out="$(cd "${work}" && pi --help 2>&1 || true)"
+dup_out="$(cd "${work}" && pi --no-session -p "hi" 2>&1 || true)"
 cp "${work}/settings.json.before-dup" "${dup_settings}"
-grep -q "configured more than once" <<<"${dup_out}" || die "duplicate-guard did not fire on a second entry"
-grep -q "pi remove ${repo_root}" <<<"${dup_out}" \
+grep -qiF "configured more than once" <<<"${dup_out}" || die "duplicate-guard did not fire on a second entry"
+grep -qiF "pi remove '${repo_root}'" <<<"${dup_out}" \
   || die "duplicate-guard error does not name the pi remove command for the extra entry"
 
 # No skill may ship with frontmatter Pi cannot parse; Pi warns at startup and
-# drops the skill instead of failing the run.
-skill_out="$(cd "${work}" && pi --help 2>&1 || true)"
-if grep -q "Skill warnings" <<<"${skill_out}"; then
-  printf '%s\n' "${skill_out}" >&2
-  die "a shipped skill has unparseable frontmatter"
-fi
+# drops the skill instead of failing the run. Validate the installed skills
+# with Pi's own loader, since neither --help nor print mode reports skill
+# diagnostics on every supported Pi version.
+node - "${PI_CODING_AGENT_DIR}/git/github.com/joaomj/pi-agent-config" <<'NODEEOF' || die "a shipped skill has unparseable frontmatter (see above)"
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+const installed = process.argv[2];
+const roots = [];
+try {
+  roots.push(join(execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim(), "@earendil-works/pi-coding-agent"));
+} catch { /* try the managed-install layout below */ }
+const releases = join(homedir(), ".pi/agent/install/releases");
+try {
+  for (const v of readdirSync(releases)) roots.push(join(releases, v, "node_modules/@earendil-works/pi-coding-agent"));
+} catch { /* no managed installs */ }
+const root = roots.find((r) => existsSync(join(r, "dist/core/skills.js")));
+if (!root) {
+  console.error("cannot locate Pi's skills loader (dist/core/skills.js) to validate skill frontmatter");
+  process.exit(1);
+}
+const { loadSkillsFromDir } = await import(pathToFileURL(join(root, "dist/core/skills.js")).href);
+const dirs = JSON.parse(readFileSync(join(installed, "package.json"), "utf8")).pi?.skills ?? [];
+const problems = [];
+for (const d of dirs) {
+  const result = loadSkillsFromDir({ dir: join(installed, d), source: "check" });
+  for (const diag of result.diagnostics) problems.push(`${diag.path ?? d}: ${diag.message}`);
+  if (result.skills.length === 0) problems.push(`${d}: no skills loaded`);
+}
+if (problems.length > 0) {
+  console.error(`skill frontmatter problems:\n  ${problems.join("\n  ")}`);
+  process.exit(1);
+}
+NODEEOF
 
 node - "${work}/request.json" "${work}/run.log" "${repo_root}/AGENTS.md" <<'EOF'
 import { readFileSync } from "node:fs";

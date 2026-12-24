@@ -86,7 +86,8 @@ each step and asks you where a decision is needed.
 
 - Update: first run `pi list`. If `pi-agent-config` is listed from a local
   path (a development checkout), remove that entry with
-  `pi remove <the path shown>`, then install the newer tag — a local path and
+  `pi remove <the path shown>` (add `-l` if `pi list` shows it under
+  Project packages), then install the newer tag — a local path and
   a git install are separate entries, and having both stops Pi from starting.
   If it is listed from git, installing a newer tag replaces it. Read
   [CHANGELOG.md](CHANGELOG.md) first.

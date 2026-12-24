@@ -48,8 +48,8 @@ function packageName(dir: string): string | undefined {
   }
 }
 
-function copiesIn(settingsPath: string, base: string): Map<string, string> {
-  const copies = new Map<string, string>();
+function copiesIn(settingsPath: string, base: string, local: boolean): Map<string, { source: string; local: boolean }> {
+  const copies = new Map<string, { source: string; local: boolean }>();
   if (!existsSync(settingsPath)) return copies;
   let packages: Entry[];
   try {
@@ -61,19 +61,26 @@ function copiesIn(settingsPath: string, base: string): Map<string, string> {
     if (typeof entry !== "string" && entry.autoload === false) continue;
     const source = typeof entry === "string" ? entry : entry.source;
     const dir = sourceDir(source, base);
-    if (dir && dir !== OWN_DIR && packageName(dir) === OWN_NAME) copies.set(dir, source);
+    if (dir && dir !== OWN_DIR && packageName(dir) === OWN_NAME) copies.set(dir, { source, local });
   }
   return copies;
 }
 
 const copies = new Map([
-  ...copiesIn(join(AGENT_DIR, "settings.json"), AGENT_DIR),
-  ...copiesIn(join(process.cwd(), ".pi", "settings.json"), process.cwd()),
+  ...copiesIn(join(AGENT_DIR, "settings.json"), AGENT_DIR, false),
+  ...copiesIn(join(process.cwd(), ".pi", "settings.json"), process.cwd(), true),
 ]);
 
+/** POSIX single-quoting, so a copied command survives paths with spaces or quotes. */
+function quote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
 if (copies.size > 0) {
-  const others = [...copies].map(([dir, source]) => `  ${source} -> ${dir}`).join("\n");
-  const removes = [...copies.values()].map((source) => `  pi remove ${source}`).join("\n");
+  const others = [...copies].map(([dir, { source }]) => `  ${source} -> ${dir}`).join("\n");
+  const removes = [...copies.values()]
+    .map(({ source, local }) => `  pi remove ${local ? "-l " : ""}${quote(source)}`)
+    .join("\n");
   throw new Error(
     `${OWN_NAME} is configured more than once, so Pi loads two copies and refuses their tools:\n` +
       `  this copy -> ${OWN_DIR}\n${others}\n` +
