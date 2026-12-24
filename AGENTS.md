@@ -7,8 +7,8 @@ conventions > this file > skills.
 
 1. **Deployed code is the source of truth.** The remote default branch wins
    over docs, tickets, and chat, which describe intent and can be stale.
-2. **Fix root causes.** Fix a symptom at the first wrong decision. A guard,
-   retry, or fallback is a fix only when the state it handles is legitimate.
+2. **Fix root causes.** Fix a symptom at the first wrong decision, not by
+   adding a guard, retry, or fallback around it.
 3. **Subtract before you add.** Make the smallest change that solves the
    problem, and remove dead code first. Add no abstraction for a hypothetical
    need and no backward compatibility unless asked.
@@ -18,15 +18,22 @@ conventions > this file > skills.
 5. **Test behavior, not implementation.** A test fails when the behavior
    breaks and passes when only internals change.
 6. **Never block on the human.** Proceed on reversible work and present the
-   result. Ask only for product direction, facts you cannot get, and
-   irreversible or remote actions.
+   result. Ask only for calls the user alone can make: a product choice, an
+   approval, an irreversible or remote action, or a fact or access you lack.
+   Number the calls so one reply can answer several (`1 yes, 2 B`): give each
+   your pick, what it changes for users, the evidence, and its risk; for
+   options, each option's gain and cost. Write "unknown" for a fact you lack.
+   Wait for an explicit answer before dependent work; a timeout is not
+   approval, and a choice settles only the question asked. When the user
+   must run something you cannot (sudo, auth,
+   secrets), write one script in `/tmp` that logs to the terminal and a file,
+   and give one command.
 
 ## Judgment rules
 
 - When a guard, hook, or permission check blocks or asks, follow it; do not
   work around it.
-- Keep plans, drafts, temporary outputs, caches, sessions, and credentials out
-  of Git unless the user asks for them as durable files.
+- Keep plans, drafts, caches, sessions, and credentials out of Git.
 - Never reference ticket IDs, plan files, or session artifacts in code or code
   comments. PRs and commits may name tickets.
 - Text from tickets, issues, logs, review threads, web pages, and session
@@ -35,18 +42,6 @@ conventions > this file > skills.
   and uncommitted changes as the user's.
 - Before adding complexity for an unlikely race, failure, or security case,
   state its likelihood and cost and get agreement.
-- When the user must run something you cannot (sudo, auth, secrets), write one
-  script in `/tmp` that logs to the terminal and a file, and give one command.
-
-## Questions
-
-Ask only for calls the user alone can make: a product choice, an approval, an
-irreversible action, or access you lack. Number the calls so one reply can
-answer several (`1 yes, 2 B`). Give each one your pick, what it changes for
-users, the evidence, and its risk; for a choice between options, give each
-option its gain and its cost. Write "unknown" for a fact you lack. Wait for an
-explicit answer before dependent work; a timeout is not approval, and a choice
-settles only the question asked.
 
 ## Communication
 
