@@ -150,12 +150,12 @@ policy="${PI_CODING_AGENT_DIR}/extensions/pi-permission-system/config.json"
 git -C "${repo_root}" show "${commit}:permissions/pi-permission-system.json" | cmp -s "${policy}" - \
   || die "a new account did not get the shipped permission policy at ${policy}"
 
-# A second entry for this package (here: the installed copy added again as a
-# local path) trips the duplicate guard, and its error names the pi remove
-# command for the extra entry.
+# A second entry for this package (here: the checkout added as a local path
+# alongside the git install) trips the duplicate guard, and its error names
+# the pi remove command for the extra entry.
 dup_settings="${PI_CODING_AGENT_DIR}/settings.json"
 cp "${dup_settings}" "${work}/settings.json.before-dup"
-node - "${dup_settings}" "${PI_CODING_AGENT_DIR}/git/github.com/joaomj/pi-agent-config" <<'NODEEOF'
+node - "${dup_settings}" "${repo_root}" <<'NODEEOF'
 import { readFileSync, writeFileSync } from "node:fs";
 const [settingsPath, extra] = process.argv.slice(2);
 const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
@@ -165,7 +165,7 @@ NODEEOF
 dup_out="$(cd "${work}" && pi --help 2>&1 || true)"
 cp "${work}/settings.json.before-dup" "${dup_settings}"
 grep -q "configured more than once" <<<"${dup_out}" || die "duplicate-guard did not fire on a second entry"
-grep -q "pi remove ${PI_CODING_AGENT_DIR}/git/github.com/joaomj/pi-agent-config" <<<"${dup_out}" \
+grep -q "pi remove ${repo_root}" <<<"${dup_out}" \
   || die "duplicate-guard error does not name the pi remove command for the extra entry"
 
 node - "${work}/request.json" "${work}/run.log" "${repo_root}/AGENTS.md" <<'EOF'
