@@ -28,17 +28,6 @@ class TestSlugify(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-EOF'
-from text import slugify
-
-def test_basic():
-    assert slugify("Hello, World!") == "hello-world"
-
-def test_runs_collapse():
-    assert slugify("  A--b__c  ") == "a-b-c"
-
-def test_empty():
-    assert slugify("!!!") == ""
 EOF
 git init -q
 git add -A

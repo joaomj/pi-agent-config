@@ -132,8 +132,9 @@ export default function (pi: ExtensionAPI) {
     await registerLink(ctx);
   });
   pi.on("session_tree", async (_event, ctx) => {
-    contract = (await loadFromFile(ctx)) ?? contract;
+    contract = (await loadFromFile(ctx)) ?? undefined;
     if (!contract) restore(ctx);
+    if (contract) recordedAt = Date.now();
   });
   pi.on("session_shutdown", () => {
     disposeLink?.();

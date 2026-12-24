@@ -36,8 +36,9 @@ list_tasks() { (cd "${tasks_dir}" && printf '%s\n' */ | sed 's:/$::'); }
 if [[ "${1:-}" == "--list" ]]; then
   for task in $(list_tasks); do
     work="$(mktemp -d)"
-    if (cd "${work}" && bash "${tasks_dir}/${task}/setup.sh" >/dev/null 2>&1 \
-        && bash "${tasks_dir}/${task}/check.sh" >/dev/null 2>&1); then
+    if ! (cd "${work}" && bash "${tasks_dir}/${task}/setup.sh" >/dev/null 2>&1); then
+      echo "${task}: SETUP-FAIL (setup.sh exited non-zero; check.sh never ran)"
+    elif (cd "${work}" && bash "${tasks_dir}/${task}/check.sh" >/dev/null 2>&1); then
       echo "${task}: FAIL (check passes on the seed; the task is already solved)"
     else
       echo "${task}: ok (check fails on the seed)"

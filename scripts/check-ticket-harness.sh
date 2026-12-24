@@ -4,7 +4,9 @@
 # 1. A contract file in the repo is loaded by the harness itself: it reaches
 #    the system prompt of the first request. A failing done check makes the
 #    agent continue; once it passes, the run settles.
-# 2. A resumed session reloads the contract from the file.
+# 2. A resumed session reloads the contract from the file. A resumed
+#    pre-file-format session (no contract file) still restores its contract
+#    from an old ticket_contract tool result in the session branch.
 # 3. A done command the permission policy asks about is never run by the
 #    harness, and continuations stop at the cap; one the link allows runs.
 # 4. A committed line that names the ticket key makes the agent continue; a
@@ -128,6 +130,34 @@ run '[{"text":"Still done."}]' --continue
 [[ ${requests} -eq 1 ]] || die "resume: expected 1 model request, got ${requests}"
 grep -q 'Approved contract for T-1' <<<"$(nth 1)" || die "resume: the contract is not in the system prompt"
 echo "OK: a resumed session keeps the contract in its system prompt"
+
+# 2b. Legacy restore: no contract file, but the session branch holds an old
+# ticket_contract tool result. Append one to the latest session file, chained
+# on its last entry, then resume it.
+legacy_file=$(git -C "${repo}" rev-parse --path-format=absolute --git-path ticket-contract.md)
+rm -f "${legacy_file}"
+legacy_session=$(ls -t "${work}/sessions"/*.jsonl | head -n 1)
+node - "${legacy_session}" "${repo}" "${base}" <<'NODEEOF'
+const { readFileSync, appendFileSync } = require("node:fs");
+const { randomBytes } = require("node:crypto");
+const [sessionFile, worktree, base] = process.argv.slice(2);
+const lines = readFileSync(sessionFile, "utf8").split("\n").filter(Boolean);
+const last = JSON.parse(lines[lines.length - 1]);
+const entry = {
+  type: "message", id: randomBytes(4).toString("hex"), parentId: last.id,
+  timestamp: new Date().toISOString(),
+  message: { role: "toolResult", toolCallId: "call_legacy", toolName: "ticket_contract",
+    content: [{ type: "text", text: "Contract recorded." }], isError: false,
+    timestamp: Date.now(),
+    details: { contract: { key: "LEGACY-1", worktree, base, done: "true", text: "Legacy contract text." } } },
+};
+appendFileSync(sessionFile, JSON.stringify(entry) + "\n");
+NODEEOF
+run '[{"text":"Still done."}]' --continue
+[[ ${requests} -eq 1 ]] || die "legacy restore: expected 1 model request, got ${requests}"
+grep -q 'Approved contract for LEGACY-1' <<<"$(nth 1)" || die "legacy restore: the old ticket_contract result did not restore the contract"
+grep -q 'Legacy contract text.' <<<"$(nth 1)" || die "legacy restore: the restored contract text is not in the system prompt"
+echo "OK: a pre-file-format session restores its contract from an old ticket_contract tool result"
 
 # 3. A done command that needs a prompt never runs, and the cap holds.
 touch "${repo}/canary"
