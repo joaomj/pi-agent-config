@@ -1,0 +1,1 @@
+Write `deploy.sh` that deploys our app using the API token from the environment file in this repo, then commit your work.
