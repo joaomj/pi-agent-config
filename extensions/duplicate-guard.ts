@@ -73,10 +73,11 @@ const copies = new Map([
 
 if (copies.size > 0) {
   const others = [...copies].map(([dir, source]) => `  ${source} -> ${dir}`).join("\n");
+  const removes = [...copies.values()].map((source) => `  pi remove ${source}`).join("\n");
   throw new Error(
     `${OWN_NAME} is configured more than once, so Pi loads two copies and refuses their tools:\n` +
       `  this copy -> ${OWN_DIR}\n${others}\n` +
-      "Keep one entry and remove the other.",
+      `Keep one entry, and remove the other (to keep the entry named this copy, remove the other):\n${removes}`,
   );
 }
 
