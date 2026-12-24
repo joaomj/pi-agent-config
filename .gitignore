@@ -96,3 +96,6 @@ mcp.*.backup
 # Dependencies installed when the package loads from a local clone
 node_modules/
 package-lock.json
+
+# eval run artifacts (KEEP=1)
+evals/results/

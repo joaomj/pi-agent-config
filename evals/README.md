@@ -14,10 +14,15 @@ evals/run.sh --list            # tasks whose check fails on the seed
 evals/run.sh full              # all tasks, this package installed
 evals/run.sh bare              # all tasks, stock Pi, same model
 evals/run.sh full fix-bug      # one task
+REPEAT=3 evals/run.sh full     # pass-rate per task, not a single verdict
+KEEP=1 evals/run.sh full       # also keep session logs under evals/results/
 ```
 
 Each run prints one TSV row: variant, task, PASS/FAIL, wall-clock seconds,
-input tokens, output tokens. PASS means the task's `check.sh` exits 0 on
+input tokens, output tokens, and first-request chars (the system-prompt
+sections of the first request — the fixed prefix every later request in
+the session also pays, so comparing it across variants attributes the
+token premium before any trimming). PASS means the task's `check.sh` exits 0 on
 the repository the agent leaves behind. The model is your configured
 default; `auth.json` is copied into a scratch profile and your real
 profile is not changed. A live run costs real model calls — check the
