@@ -1,6 +1,6 @@
 ---
 name: technical-writing
-description: "Layered technical-writing standard: Diátaxis structure, Google developer style sentences, STE instruction rules, Global English syntax. Use when writing or reviewing docs, RFCs, or READMEs; not for commit messages, PR descriptions, or chat."
+description: "Technical-writing standard (Diátaxis, Google style, STE, Global English). Use for docs, RFCs, and READMEs; not commit messages, PR descriptions, or chat."
 ---
 
 # Technical writing

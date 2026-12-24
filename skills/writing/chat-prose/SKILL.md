@@ -1,6 +1,6 @@
 ---
 name: chat-prose
-description: "Draft or edit Slack, DM, and short email messages to colleagues so they read as a person typing in their own voice, not a model generating. Mirrors the user's recent sent messages when available. Use when writing or reviewing a message a human will read in chat, or when asked to make a message sound less like AI."
+description: "Draft or edit Slack, DM, or short email messages in the user's own voice, mirroring their recent sent messages. Use for messages a human will read in chat."
 ---
 
 # Chat prose

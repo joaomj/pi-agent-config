@@ -1,6 +1,6 @@
 ---
 name: user-browser
-description: Read and operate the user's own Chromium browser (Chrome, Brave, Edge, Arc) with its real logins, on this machine or on the user's desktop over Tailscale. Use when a task needs a page the user is logged into, a tab they lend, a page that needs JavaScript, or a site that blocks plain HTTP clients; also to set up or pair the browse extension. Not for public pages that curl, an API, or a CLI can fetch.
+description: Operate the user's Chromium browser with its real logins (this machine, or the user's desktop over Tailscale). Use for logged-in pages, lent tabs, or sites that block plain HTTP clients. Not for pages curl or an API can fetch.
 ---
 
 # User browser

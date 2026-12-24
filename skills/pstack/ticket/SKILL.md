@@ -1,6 +1,6 @@
 ---
 name: ticket
-description: Carry one or more tickets from contract to open PRs, with two operator gates for the whole batch. Each ticket builds unattended in its own worktree. A ticket is an id, a URL, a file, or pasted text from any tracker. Use for /skill:ticket <ticket> [<ticket>...].
+description: Carry tickets from contract to open PRs: two operator gates per batch, unattended builds in worktrees. A ticket is an id, URL, file, or pasted text. Use for /skill:ticket.
 disable-model-invocation: true
 ---
 
