@@ -2,6 +2,22 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.16.0] - 2026-12-24
+
+### Changed
+
+- Fix the add-feature eval seed and the review findings
+- Fix the AI review workflow expression
+- Document the contract file and evals; trim outdated doc lines
+- Load the ticket contract from its file; drop the ticket_contract tool
+- Merge the three don't-block rules in the shared rules
+- Shorten skill catalog descriptions
+- Count cache reads in eval token columns
+- Harden evals: harder tasks, repeats, first-request size, kept logs
+- Seed the eval suite with tasks mined from real sessions
+- Wait for the permission bash parser to warm up in the package check
+- Remove subagents, stale skills, and the mandatory reviewer; add harness evals
+
 ## [v0.15.0] - 2026-12-21
 
 ### Changed
