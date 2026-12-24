@@ -29,8 +29,10 @@ After Gate A, each ticket builds in a headless Pi run in its own worktree
 (`scripts/build.sh`), all at once, while your session waits for them. A build
 cannot ask you anything, so you do not need to watch it.
 
-In each build, the `ticket-harness` extension holds the approved contract. It
-keeps the contract in the system prompt, and before the agent stops it runs
+In each build, the `ticket-harness` extension holds the approved contract,
+loaded from `ticket-contract.md` in the worktree's Git directory: a
+`Key`/`Worktree`/`Base`/`Done` header over the contract text, written by the
+ticket skill at Gate A. It keeps the contract in the system prompt, and before the agent stops it runs
 the done command in the worktree, checks that tracked files are committed,
 and checks that no line the branch adds names a tracker key such as
 `PROJ-123`. When any of these fails, the agent continues, at most twice per

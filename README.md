@@ -29,9 +29,10 @@ My rules, prompt templates, skills, and extensions for the
   contract, code, and open PRs. CI, review, and merge stay with you. You
   decide at two gates for the whole batch; between them each ticket builds
   unattended in its own worktree, and the agent decides what it can undo and
-  gives its reasons in the commits. The `ticket-harness` extension keeps a
-  build working until the contract's done check passes, within a 25-minute
-  budget, and stops repeated failures. See [The pstack workflow](docs/pstack.md).
+  gives its reasons in the commits. The `ticket-harness` extension reads the
+  contract from the file the ticket skill writes in the worktree's Git
+  directory and keeps a build working until its done check passes, within a
+  25-minute budget, and stops repeated failures. See [The pstack workflow](docs/pstack.md).
 - **Permission checks.**
   [`@gotgenes/pi-permission-system`](https://www.npmjs.com/package/@gotgenes/pi-permission-system)
   asks or denies before tool calls, MCP calls from `codemode` included. The
@@ -97,6 +98,8 @@ each step and asks you where a decision is needed.
   what it costs.
 - [Workflow scope](docs/tech-context.md) and [Model setup](docs/model-setup.md).
 - [Contributing](CONTRIBUTING.md): checks and releases.
+- [Evals](evals/README.md): tasks that score this package by outcome,
+  full package versus bare Pi.
 - [Next steps](docs/next-steps.md): open work on the ticket flow.
 
 Retain the license notices when you copy resources, including

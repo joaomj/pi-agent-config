@@ -3,24 +3,24 @@
 ## Shared resources
 
 This repository is one Pi package. It distributes agent instructions, prompt
-templates, skills, four extensions of its own, four pinned third-party
+templates, skills, eight extensions of its own, three pinned third-party
 extensions, and the pinned `@opencode/browse` browser client. See the [README](../README.md) for the full list.
 
 [AGENTS.md](../AGENTS.md) defines collaboration and approval rules. The
 `shared-rules` extension adds it to the system prompt, so no user file changes.
-[Prompt templates](../prompts/) provide explicit commands for planning, review,
-explanation, diagrams, and other project workflows.
+[Prompt templates](../prompts/) provide the explicit `/review` and `/bro`
+commands.
 [Skills](../skills/) provide reusable guidance and supporting tools.
 
 ## Personal resources
 
 Keep provider and model settings, MCP servers, permission policies,
 credentials, sessions, and caches outside Git. The package does not change
-them. Permission checks are an opt-in add-on described in the [extension
+them. The shipped permission policy is described in the [extension
 catalog](extensions.md).
 
 ## Updates
 
 Update by installing a newer release tag with `pi install`, and roll back by
 installing an older one. Read [CHANGELOG.md](../CHANGELOG.md) before you move.
-Update Pi and the opt-in add-on independently with their own commands.
+Update Pi independently with its own commands.
