@@ -9,6 +9,10 @@ model request once. It does not read or change your own Pi configuration.
 
 Run it after any change to `package.json` or `extensions/`.
 
+For changes to `AGENTS.md`, skills, or prompts, `evals/run.sh --list`
+sanity-checks the eval tasks without model calls; `evals/run.sh <full|bare>`
+runs them live and costs real tokens. See [evals/README.md](evals/README.md).
+
 ## Change a bundled package version
 
 1. Edit `dependencies` in `package.json`.

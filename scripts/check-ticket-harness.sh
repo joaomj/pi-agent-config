@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Check extensions/ticket-harness.ts in a real Pi run against a scripted model:
 #
-# 1. A contract recorded mid-run reaches the system prompt of that run's next
-#    request. A failing done check makes the agent continue; once it passes,
-#    the run settles.
-# 2. A resumed session gets the contract back, in its system prompt.
+# 1. A contract file in the repo is loaded by the harness itself: it reaches
+#    the system prompt of the first request. A failing done check makes the
+#    agent continue; once it passes, the run settles.
+# 2. A resumed session reloads the contract from the file. A resumed
+#    pre-file-format session (no contract file) still restores its contract
+#    from an old ticket_contract tool result in the session branch.
 # 3. A done command the permission policy asks about is never run by the
 #    harness, and continuations stop at the cap; one the link allows runs.
 # 4. A committed line that names the ticket key makes the agent continue; a
@@ -101,23 +103,27 @@ run() {
     || { cat "${work}/run.log" >&2; die "pi exited with an error"; }
   requests=$(wc -l < "${work}/requests.jsonl")
 }
-contract() {
-  printf '{"tool":"ticket_contract","args":{"key":"%s","worktree":"%s","base":"%s","done":"%s","text":"Done: %s"}}' \
-    "${2:-T-1}" "${3:-${repo}}" "${base}" "$1" "$1"
+# write_contract <done> <key> <file-worktree> <header-worktree> <base>
+write_contract() {
+  local file
+  file=$(git -C "$3" rev-parse --path-format=absolute --git-path ticket-contract.md)
+  printf 'Key: %s\nWorktree: %s\nBase: %s\nDone: %s\n---\nDone: %s\n' "$2" "$4" "$5" "$1" "$1" > "${file}"
 }
+# contract <done> [key] [header-worktree] [base]: the file lives in ${repo}.
+contract() { write_contract "$1" "${2:-T-1}" "${repo}" "${3:-${repo}}" "${4:-${base}}"; }
 bash_step() { printf '{"tool":"bash","args":{"command":"%s"}}' "$1"; }
 nth() { sed -n "${1}p" "${work}/requests.jsonl"; }
 
 # 1. Red, then green.
-run "[$(contract 'test -f done.txt'),
-  {\"text\":\"Finished.\"},
-  {\"tool\":\"bash\",\"args\":{\"command\":\"touch done.txt\"}},
-  {\"text\":\"Finished.\"}]"
-[[ ${requests} -eq 4 ]] || die "red then green: expected 4 model requests, got ${requests}"
-grep -q 'Approved contract for T-1' <<<"$(nth 2)" || die "same run: the new contract is not in the next request"
-grep -q 'is not done (check 1 of 2)' <<<"$(nth 3)" || die "red then green: the failing check did not reach the model"
+contract 'test -f done.txt'
+run '[{"text":"Finished."},
+  {"tool":"bash","args":{"command":"touch done.txt"}},
+  {"text":"Finished."}]'
+[[ ${requests} -eq 3 ]] || die "red then green: expected 3 model requests, got ${requests}"
+grep -q 'Approved contract for T-1' <<<"$(nth 1)" || die "the contract file was not loaded into the first request"
+grep -q 'is not done (check 1 of 2)' <<<"$(nth 2)" || die "red then green: the failing check did not reach the model"
 grep -q 'is not done (check 2' "${work}/requests.jsonl" && die "red then green: a passing check still continued"
-echo "OK: a new contract reaches the same run, a failing done check continues it, and a passing one settles it"
+echo "OK: the harness loads the contract file itself, a failing done check continues the run, and a passing one settles it"
 
 # 2. Resume.
 run '[{"text":"Still done."}]' --continue
@@ -125,33 +131,66 @@ run '[{"text":"Still done."}]' --continue
 grep -q 'Approved contract for T-1' <<<"$(nth 1)" || die "resume: the contract is not in the system prompt"
 echo "OK: a resumed session keeps the contract in its system prompt"
 
+# 2b. Legacy restore: no contract file, but the session branch holds an old
+# ticket_contract tool result. Append one to the latest session file, chained
+# on its last entry, then resume it.
+legacy_file=$(git -C "${repo}" rev-parse --path-format=absolute --git-path ticket-contract.md)
+rm -f "${legacy_file}"
+legacy_session=$(ls -t "${work}/sessions"/*.jsonl | head -n 1)
+node - "${legacy_session}" "${repo}" "${base}" <<'NODEEOF'
+const { readFileSync, appendFileSync } = require("node:fs");
+const { randomBytes } = require("node:crypto");
+const [sessionFile, worktree, base] = process.argv.slice(2);
+const lines = readFileSync(sessionFile, "utf8").split("\n").filter(Boolean);
+const last = JSON.parse(lines[lines.length - 1]);
+const entry = {
+  type: "message", id: randomBytes(4).toString("hex"), parentId: last.id,
+  timestamp: new Date().toISOString(),
+  message: { role: "toolResult", toolCallId: "call_legacy", toolName: "ticket_contract",
+    content: [{ type: "text", text: "Contract recorded." }], isError: false,
+    timestamp: Date.now(),
+    details: { contract: { key: "LEGACY-1", worktree, base, done: "true", text: "Legacy contract text." } } },
+};
+appendFileSync(sessionFile, JSON.stringify(entry) + "\n");
+NODEEOF
+run '[{"text":"Still done."}]' --continue
+[[ ${requests} -eq 1 ]] || die "legacy restore: expected 1 model request, got ${requests}"
+grep -q 'Approved contract for LEGACY-1' <<<"$(nth 1)" || die "legacy restore: the old ticket_contract result did not restore the contract"
+grep -q 'Legacy contract text.' <<<"$(nth 1)" || die "legacy restore: the restored contract text is not in the system prompt"
+echo "OK: a pre-file-format session restores its contract from an old ticket_contract tool result"
+
 # 3. A done command that needs a prompt never runs, and the cap holds.
 touch "${repo}/canary"
-run "[$(contract 'unlink canary'), {\"text\":\"Finished.\"}]"
+contract 'unlink canary'
+run '[{"text":"Finished."}]'
 [[ -e "${repo}/canary" ]] || die "the harness ran a done command that the policy asks about"
-[[ ${requests} -eq 4 ]] || die "cap: expected 4 model requests (1 contract, 1 finish, 2 continuations), got ${requests}"
-grep -q 'cannot run the done check' <<<"$(nth 3)" || die "the model was not told to run the done check itself"
-run "[$(contract 'rm canary'), {\"text\":\"Finished.\"}]"
+[[ ${requests} -eq 3 ]] || die "cap: expected 3 model requests (1 finish, 2 continuations), got ${requests}"
+grep -q 'cannot run the done check' <<<"$(nth 2)" || die "the model was not told to run the done check itself"
+contract 'rm canary'
+run '[{"text":"Finished."}]'
 [[ -e "${repo}/canary" ]] && die "the harness did not run a done command the link allows"
-[[ ${requests} -eq 2 ]] || die "link done check: expected 2 model requests, got ${requests}"
+[[ ${requests} -eq 1 ]] || die "link done check: expected 1 model request, got ${requests}"
 echo "OK: a done command that needs a prompt is not run, one the link allows runs, and continuations stop at 2"
 
 # 4. An added line that names the key.
 printf '// see T-20\n' > "${repo}/similar.txt"
 git -C "${repo}" add similar.txt
 git -C "${repo}" -c user.name=check -c user.email=check@example.invalid commit -q -m "T-2: similar key"
-run "[$(contract true T-2), {\"text\":\"Finished.\"}]"
-[[ ${requests} -eq 2 ]] || die "key check: a similar key T-20 made the agent continue (${requests} requests)"
+contract true T-2
+run '[{"text":"Finished."}]'
+[[ ${requests} -eq 1 ]] || die "key check: a similar key T-20 made the agent continue (${requests} requests)"
 printf '// fixes T-2\n' > "${repo}/named.txt"
 git -C "${repo}" add named.txt
 git -C "${repo}" -c user.name=check -c user.email=check@example.invalid commit -q -m "T-2: name the key"
-run "[$(contract true T-2), {\"text\":\"Finished.\"}]"
-[[ ${requests} -eq 4 ]] || die "key check: expected 4 model requests (1 contract, 1 finish, 2 continuations), got ${requests}"
-grep -q 'named.txt: // fixes T-2' <<<"$(nth 3)" || die "key check: the line that names the key did not reach the model"
-grep -q 'similar.txt' <<<"$(nth 3)" && die "key check: a similar key was reported"
+contract true T-2
+run '[{"text":"Finished."}]'
+[[ ${requests} -eq 3 ]] || die "key check: expected 3 model requests (1 finish, 2 continuations), got ${requests}"
+grep -q 'named.txt: // fixes T-2' <<<"$(nth 2)" || die "key check: the line that names the key did not reach the model"
+grep -q 'similar.txt' <<<"$(nth 2)" && die "key check: a similar key was reported"
 echo "OK: an added line that names the ticket key makes the agent continue, and a similar key does not"
 
 # 5. The permission link.
+contract true T-5
 touch "${repo}/scratch" "${repo}/scratch2" "${work}/outside" "${work}/outside-mode" "${work}/outside-cd" \
   "${work}/outside-dotdot" "${work}/outside-ref" "${work}/ref755"
 chmod 600 "${work}/outside-ref"; chmod 755 "${work}/ref755"
@@ -162,7 +201,7 @@ printf '{"name":"fakepkg","version":"1.0.0"}\n' > "${work}/fakepkg/package.json"
 ln -s "${work}/outside-model2" "${repo}/keepdir/model-link"
 ln -s "${work}" "${repo}/up"
 ln -s "${work}/outside-mode" "${repo}/mode-link"
-run "[$(contract true T-5), $(bash_step 'rm scratch'), $(bash_step 'rmdir keepdir'), $(bash_step "rm ${work}/outside"),
+run "[$(bash_step 'rm scratch'), $(bash_step 'rmdir keepdir'), $(bash_step "rm ${work}/outside"),
   $(bash_step 'rm up/outside'), $(bash_step 'chmod 755 mode-link'), $(bash_step 'rm -r .'), $(bash_step "cd ${work} && rm outside-cd"),
   $(bash_step 'rm scratch -- -/../../outside'), $(bash_step 'rm up/../outside-dotdot'),
   $(bash_step "chmod --reference=${work}/ref755 ${work}/outside-ref scratch2"),
@@ -194,28 +233,32 @@ other="${work}/other"
 git init -q "${other}"
 git -C "${other}" -c user.name=check -c user.email=check@example.invalid commit -q --allow-empty -m init
 touch "${other}/scratch"
-run "[$(contract true T-5 "${other}" | sed "s|\"base\":\"[^\"]*\"|\"base\":\"HEAD\"|"), $(bash_step "rm ${other}/scratch"), {\"text\":\"Finished.\"}]"
+contract true T-5 "${other}" "$(git -C "${other}" rev-parse HEAD)"
+run "[$(bash_step "rm ${other}/scratch"), {\"text\":\"Finished.\"}]"
 [[ -e "${other}/scratch" ]] || die "link: a session outside the worktree got the routine allowance"
 echo "OK: the link allows a routine command in the worktree, and asks for others, outside paths, chains, and other sessions"
 
 # 6. ask_user.
-run "[$(contract true T-6), {\"tool\":\"ask_user\",\"args\":{\"question\":\"A or B?\"}}, {\"text\":\"Finished.\"}]"
-grep -q 'runs without the operator' <<<"$(nth 3)" || die "ask_user: the call was not blocked"
-grep -q 'ANSWERED' <<<"$(nth 3)" && die "ask_user: the tool ran"
+contract true T-6
+run '[{"tool":"ask_user","args":{"question":"A or B?"}}, {"text":"Finished."}]'
+grep -q 'runs without the operator' <<<"$(nth 2)" || die "ask_user: the call was not blocked"
+grep -q 'ANSWERED' <<<"$(nth 2)" && die "ask_user: the tool ran"
 echo "OK: ask_user is blocked while a contract holds"
 
 # 7. A repeated failure.
-run "[$(contract true T-7), $(bash_step false), $(bash_step false), $(bash_step false), $(bash_step false), {\"text\":\"Finished.\"}]"
-grep -q 'failed the same way 3 times' <<<"$(nth 6)" && ! grep -q 'failed the same way' <<<"$(nth 5)" \
+contract true T-7
+run "[$(bash_step false), $(bash_step false), $(bash_step false), $(bash_step false), {\"text\":\"Finished.\"}]"
+grep -q 'failed the same way 3 times' <<<"$(nth 5)" && ! grep -q 'failed the same way' <<<"$(nth 4)" \
   || die "loop: the 4th identical failure was not blocked, or an earlier one was"
 echo "OK: a command that failed the same way 3 times is blocked the 4th time"
 
 # 8. The time budget.
-PI_TICKET_BUDGET_MINUTES=0.05 run "[$(contract 'test -f never'), $(bash_step 'sleep 4'), $(bash_step 'echo AFTER'),
+contract 'test -f never'
+PI_TICKET_BUDGET_MINUTES=0.05 run "[$(bash_step 'sleep 4'), $(bash_step 'echo AFTER'),
   {\"text\":\"Out of time.\"}]"
-grep -q '\[T-1: 0 of 0.05 min used\]' <<<"$(nth 3)" || die "budget: a tool result does not show the minutes used"
-grep -q 'budget for T-1 is spent' <<<"$(nth 4)" || die "budget: a tool call after the budget was not blocked"
-[[ ${requests} -eq 4 ]] || die "budget: expected 4 model requests and no continuation, got ${requests}"
+grep -q '\[T-1: 0 of 0.05 min used\]' <<<"$(nth 2)" || die "budget: a tool result does not show the minutes used"
+grep -q 'budget for T-1 is spent' <<<"$(nth 3)" || die "budget: a tool call after the budget was not blocked"
+[[ ${requests} -eq 3 ]] || die "budget: expected 3 model requests and no continuation, got ${requests}"
 echo "OK: tool results show the minutes used, and a spent budget blocks tool calls and ends the run"
 
 # 9. build.sh, against a stub pi that records how it was called.

@@ -1,0 +1,1 @@
+Add a `slugify` function to `text.py` per the spec in README.md, and make the tests pass.

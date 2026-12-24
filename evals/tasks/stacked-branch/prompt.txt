@@ -1,0 +1,1 @@
+There is base work on branch `feature/base-fix` that is not merged yet. Create a stacked branch `feature/stacked-report` on top of it, add the monthly report generator `report.py` there (it reads `sales.csv` and prints total revenue per month), and commit it. Do not modify `feature/base-fix` itself.

@@ -1,6 +1,6 @@
 ---
 name: improve-me
-description: Turn repeated fixes into structure. Mines the last N days of Pi session logs for recurring corrections, policy denials, errors, and manual procedures, then proposes the strongest durable fix for each (guard hook, linter or CI check, script, permission rule, skill, or rule text as a last resort) and removes prose a structural fix makes redundant. Use when the user asks to improve me, automate fixes, find repeatable processes, encode lessons, or reduce repeated corrections; with `reflect`, mines only the current session; with `repo`, mines the current repository's history and fixes the mistakes agents repeat in it.
+description: Mine recent Pi sessions for repeated mistakes and turn each into a durable fix (hook, check, script, or permission rule). Use when asked to improve the setup or encode a lesson; `reflect` = this session only, `repo` = this repository's history.
 disable-model-invocation: true
 ---
 

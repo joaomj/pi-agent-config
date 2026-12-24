@@ -5,14 +5,8 @@ pstack/LICENSE skills/pstack/LICENSE
 pstack/skills/poteto-mode/SKILL.md skills/pstack/ticket/SKILL.md
 pstack/skills/poteto-mode/worker.md skills/pstack/ticket/SKILL.md
 pstack/skills/poteto-mode/playbooks/opening-a-pr.md skills/pstack/ticket/playbooks/opening-a-pr.md
-pstack/skills/show-me-your-work/SKILL.md skills/pstack/show-me-your-work/SKILL.md
-pstack/skills/show-me-your-work/scripts/log.sh skills/pstack/show-me-your-work/scripts/log.sh
 pstack/skills/ketchup/SKILL.md skills/pstack/ticket/SKILL.md
 pstack/skills/ketchup/SKILL.md AGENTS.md
-pstack/skills/create-verification-skill/SKILL.md skills/pstack/create-verification-skill/SKILL.md
-pstack/skills/create-verification-skill/references/feature-map-example skills/pstack/create-verification-skill/references/feature-map-example
-pstack/skills/maintain-verification-skill/SKILL.md skills/pstack/maintain-verification-skill/SKILL.md
-pstack/skills/show-me-your-work/references/decision-log-template.tsv skills/pstack/show-me-your-work/references/decision-log-template.tsv
 pstack/skills/unslop/SKILL.md skills/pstack/technical-writing/SKILL.md
 pstack/skills/technical-writing/SKILL.md skills/pstack/technical-writing/SKILL.md
 pstack/skills/bro/SKILL.md prompts/bro.md

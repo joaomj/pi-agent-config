@@ -1,6 +1,6 @@
 ---
 name: ticket
-description: Carry one or more tickets from contract to open PRs, with two operator gates for the whole batch. Each ticket builds unattended in its own worktree. A ticket is an id, a URL, a file, or pasted text from any tracker. Use for /skill:ticket <ticket> [<ticket>...].
+description: Carry tickets from contract to open PRs: two operator gates per batch, unattended builds in worktrees. A ticket is an id, URL, file, or pasted text. Use for /skill:ticket.
 disable-model-invocation: true
 ---
 
@@ -17,7 +17,8 @@ Adapted from pstack by Lauren Tan (`../LICENSE`).
 ## Rules for every ticket
 
 - The done check in the contract is the whole bar. Add no check, review round,
-  or sign-off beyond it and the one review in step 3. Without a done check,
+  or sign-off beyond it. The operator can run `/review` on a finished build
+  when they want one; it is not part of this flow. Without a done check,
   the change must be no worse than its base and pass its own tests.
 - Make every choice that can be undone yourself, put its reason in the commit
   message, and list it at the next gate. Do not ask about it.
@@ -74,23 +75,27 @@ Gate A: the operator approves or corrects the contracts.
 For each approved ticket, create its worktree and branch, and write the
 approved contract, with the operator's answers folded in, to the path
 `git -C <worktree> rev-parse --path-format=absolute --git-path ticket-contract.md`
-prints. Then start `scripts/build.sh <worktree>` as a background bash task with
+prints, in this form (the ticket harness reads the header itself; no tool
+call activates the contract):
+
+```text
+Key: <KEY>
+Worktree: <absolute worktree path>
+Base: <base ref>
+Done: <done command>
+---
+<the approved contract text>
+```
+
+Then start `scripts/build.sh <worktree>` as a background bash task with
 a `timeout` of 2400 seconds, one per ticket, all at once. End the turn; each
 build's completion message starts the next one.
 
-### 3. Review each finished build
+### 3. Open the PRs and update the tickets, Gate B
 
-When a build reports its done check passing, review its diff as
-`../review-ticket/SKILL.md` steps 2 and 3 describe, with the approved contract
-as the criteria and `git diff origin/<base>...HEAD` as the diff, in the
-worktree. Send the kept findings back with `scripts/build.sh <worktree>
-"<findings>"`, to be fixed in a new commit. One review per ticket; a fix round does not get a
-second review. Keep every dropped finding and its reason for Gate B.
-
-A build that stops on its time budget, a repeated failure, or a blocker goes
+When a build reports its done check passing, its PR is ready to open. A
+build that stops on its time budget, a repeated failure, or a blocker goes
 to Gate B as it is, with its catch-up.
-
-### 4. Open the PRs and update the tickets, Gate B
 
 When every build has finished or stopped, write one catch-up for all tickets.
 For each finished ticket, follow `playbooks/opening-a-pr.md`, and include,
@@ -99,8 +104,8 @@ propose there: comment text with the PR link and target status. For a stopped
 ticket, the calls are to continue it for another budget, with
 `scripts/build.sh <worktree> "<instructions>"`, or to drop it.
 
-Also propose repository rules. Look at the kept review findings and the
-operator's corrections at Gate A. For each one that shows a convention of the
+Also propose repository rules. Look at the operator's corrections at Gate A
+and the failures the done checks caught. For each one that shows a convention of the
 repository that a future agent would miss again, propose one line for the
 repository's agent instruction file (`AGENTS.md`, or the file it already
 uses). Skip one-off bugs and anything its guidance already says. Each
@@ -119,17 +124,16 @@ change. Remove each worktree once its PR is open, and end with the PR links.
 This section is for the headless run that `scripts/build.sh` starts in the
 ticket's worktree.
 
-Call `ticket_contract` with the key, this worktree's path, the base, the Done
-command, and the contract text from the file the prompt names. From then on,
-the harness shows the minutes used against the time budget, runs the Done
-command before you finish, and checks that tracked files are committed and
-that no added line names the ticket key. When a check fails, you continue.
-When the budget is spent, tool calls stop and you reply with a catch-up.
+The harness loads the contract from the file the prompt names (its header
+carries the key, worktree, base, and Done command). From then on, it shows
+the minutes used against the time budget, runs the Done command before you
+finish, and checks that tracked files are committed and that no added line
+names the ticket key. When a check fails, you continue. When the budget is
+spent, tool calls stop and you reply with a catch-up.
 
 Run the done check on the real artifact. A verification skill for this
 repository, when one exists, is the proof surface. For a bug, reproduce it on
-the surface where users meet it before you change code. The `scout` subagent is
-available when a large codebase, log, or thread would crowd your context.
+the surface where users meet it before you change code.
 
 A command the permission policy asks about is denied in this run. Work
 without it, or report it as a blocker. Never push, open a PR, or write to a

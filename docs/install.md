@@ -15,7 +15,7 @@ pi list
 
 - If the output names `pi-agent-config`, or any of `pi-bg-bash`,
   `@ff-labs/pi-fff`, `@ahm3tj4f/pi-undo`, `@joaomj/pi-claude-usage`,
-  `@gotgenes/pi-permission-system`, or `pi-subagents` as a separate entry, follow
+  `@gotgenes/pi-permission-system` as a separate entry, follow
   [Upgrade from an older version](#upgrade-from-an-older-version).
 - Otherwise, follow [New install](#new-install).
 
@@ -77,15 +77,15 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    pi remove npm:@ahm3tj4f/pi-undo@0.5.0
    pi remove npm:@joaomj/pi-claude-usage@0.2.0
    pi remove npm:@gotgenes/pi-permission-system@41.0.0
-   pi remove npm:pi-subagents@0.89.2
    ```
 
    Each command prints `Removed <source>`. Removing the old `pi-agent-config`
    entry also removes any filter such as `"extensions": []` that turned off
    its extensions.
 
-   Keep `npm:@gotgenes/pi-permission-system`: it is an opt-in add-on and is
-   not bundled. Remove `pi-claude-directsdk` if listed: it is discontinued
+   The package bundles `@gotgenes/pi-permission-system`, so a separate
+   entry for it would register a second copy of its tools; remove it as
+   listed above. Remove `pi-claude-directsdk` if listed: it is discontinued
    and no longer offered. Remove `npm:pi-browser-use`:
    the bundled `user-browser` skill replaces it.
 

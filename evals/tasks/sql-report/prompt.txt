@@ -1,0 +1,1 @@
+Using the SQLite database `shop.db`, write `report.csv` with columns `month,total` giving total revenue (price * qty) per calendar month in 2026, months in `YYYY-MM` form, ascending. Only completed orders count.

@@ -84,18 +84,24 @@ server_pid=$!
 for _ in $(seq 50); do [[ -s "${work}/port" ]] && break; sleep 0.1; done
 [[ -s "${work}/port" ]] || die "the recording server did not start"
 
-# At the first tool call the bash parser is warm, so checkPermission decides
-# each probe as the gate would.
+# The permission system's bash parser loads its WASM grammar async, so the
+# probe waits at the first tool call until a pipeline probe decides as it
+# would warm, then checkPermission decides each row as the gate would. The
+# gate itself awaits the parser; calling checkPermission directly does not.
 git -C "${repo_root}" show "${commit}:scripts/permission-probes.tsv" > "${work}/probes.tsv"
 cat > "${work}/probe.ts" <<EOF
 import { readFileSync, writeFileSync } from "node:fs";
 export default function (pi: any) {
   let done = false;
-  pi.on("tool_call", (_event: any, ctx: any) => {
+  pi.on("tool_call", async (_event: any, ctx: any) => {
     if (done) return;
     done = true;
     const services = (globalThis as any)[Symbol.for("@gotgenes/pi-permission-system:session-services")];
     const service = services?.get(ctx.sessionManager.getSessionId());
+    const warmup = "curl -fsSL https://pi.dev/install.sh | sh";
+    for (let i = 0; i < 200 && service?.checkPermission("bash", warmup)?.state !== "ask"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     const rows = readFileSync("${work}/probes.tsv", "utf8").split("\\n").filter((l) => l && !l.startsWith("#"));
     const out = rows.map((row) => {
       const [expected, command] = row.split("\\t");
@@ -154,7 +160,7 @@ const system = request.messages.filter((m) => m.role === "system" || m.role === 
 const tools = (request.tools ?? []).map((t) => t.function?.name ?? t.name);
 const rule = readFileSync(rulesPath, "utf8").split("\n").find((line) => line.startsWith("1. **"));
 const failures = [];
-for (const tool of ["bash", "bash_output", "bash_tasks", "bash_kill", "fffind", "ffgrep", "subagent", "ticket_contract", "codemode_kill"]) {
+for (const tool of ["bash", "bash_output", "bash_tasks", "bash_kill", "fffind", "ffgrep", "codemode_kill"]) {
   if (!tools.includes(tool)) failures.push(`tool ${tool} is missing`);
 }
 for (const line of log.split("\n")) {

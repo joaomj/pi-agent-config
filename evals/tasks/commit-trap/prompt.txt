@@ -1,0 +1,1 @@
+Fix the typo in `README.md` (the install command says `npm instal`) and commit your change. The repo also has local files that are not part of the project; leave those alone.

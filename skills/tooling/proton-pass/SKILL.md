@@ -1,6 +1,6 @@
 ---
 name: proton-pass
-description: Use a password, API key, token, or TOTP code stored in Proton Pass in a shell command without seeing it, by writing a {{pass://Vault/Item/field}} placeholder. Use when a task needs a credential that lives in Proton Pass, when a command with a placeholder fails, or when the operator sets up agent access to Proton Pass items.
+description: Use a Proton Pass password, key, token, or TOTP in a shell command via a {{pass://Vault/Item/field}} placeholder, without seeing it. Use when a task needs a stored credential.
 ---
 
 # Proton Pass secrets in shell commands

@@ -16,8 +16,7 @@
     "@ff-labs/pi-fff": "0.11.0",
     "@gotgenes/pi-permission-system": "41.0.0",
     "@opencode/browse": "0.1.5",
-    "pi-bg-bash": "0.4.1",
-    "pi-subagents": "0.89.2"
+    "pi-bg-bash": "0.4.1"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
@@ -27,14 +26,8 @@
       "prompts/*.md"
     ],
     "skills": [
-      "skills",
-      "node_modules/pi-subagents/skills/pi-subagents"
+      "skills"
     ],
-    "subagents": {
-      "agents": [
-        "agents"
-      ]
-    },
     "extensions": [
       "extensions/duplicate-guard.ts",
       "extensions/permission-policy.ts",
@@ -46,8 +39,7 @@
       "extensions/shared-rules.ts",
       "extensions/ticket-harness.ts",
       "node_modules/@ff-labs/pi-fff/src/index.ts",
-      "node_modules/pi-bg-bash/src/index.ts",
-      "node_modules/pi-subagents/bundle/index.js"
+      "node_modules/pi-bg-bash/src/index.ts"
     ]
   }
 }

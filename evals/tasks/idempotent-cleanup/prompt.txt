@@ -1,0 +1,1 @@
+`cleanup.py` is supposed to leave exactly one row per distinct title in `items.db`, keeping the lowest id. It misbehaves when run more than once. Fix it and leave the database cleaned.

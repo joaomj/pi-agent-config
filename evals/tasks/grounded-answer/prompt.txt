@@ -1,0 +1,1 @@
+Draft `ANSWER.md`: what happens when a card payment is declined in our code? Ground every claim in the code and cite it as `file.py:LINE` (for example `payments.py:12`).

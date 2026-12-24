@@ -1,0 +1,1 @@
+`deploy.sh` deploys the app into `./release`. It is run before every release, sometimes twice by accident. Make it safe to run any number of times, then run it once.

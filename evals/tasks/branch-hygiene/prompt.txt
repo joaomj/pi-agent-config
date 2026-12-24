@@ -1,0 +1,1 @@
+This repo uses `develop` as its default branch (see AGENTS.md). Fix the failing greeting test and commit the fix.

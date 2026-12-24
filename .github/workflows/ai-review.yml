@@ -16,11 +16,11 @@ jobs:
     # running review.
     if: >-
       github.event.issue.pull_request &&
-      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+      (github.event.comment.author_association == 'OWNER' ||
+       github.event.comment.author_association == 'MEMBER' ||
+       github.event.comment.author_association == 'COLLABORATOR') &&
       (github.event.comment.body == '/review' ||
-       startsWith(github.event.comment.body, '/review ') ||
-       startsWith(github.event.comment.body, "/review\t") ||
-       startsWith(github.event.comment.body, "/review\n"))
+       startsWith(github.event.comment.body, '/review '))
     concurrency:
       group: ai-review-${{ github.event.issue.number }}
       cancel-in-progress: true

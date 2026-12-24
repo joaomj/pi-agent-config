@@ -14,13 +14,8 @@
  *   is enabled, so this extension adds `-builtin:codemode` to the user's
  *   settings once. A script still running at the limit keeps running as task
  *   `cm-N`, and `codemode_kill` stops it.
- * - `subagent` (pi-subagents): a run is always async, so the call returns at
- *   once and pi-subagents reports the end.
- * - `bg_wait` (pi-subagents): a wait lasts at most the limit.
  *
- * In a subagent child (`PI_SUBAGENT_CHILD=1`) codemode is not backgrounded
- * and stays in the foreground: the child ends with its run, and a script still
- * running would be lost. Time spent waiting on a permission dialog is not limited; the call has
+ * Time spent waiting on a permission dialog is not limited; the call has
  * not started yet.
  *
  * pi-bg-bash writes its own 120 s default into the bash tool description, so
@@ -118,7 +113,6 @@ export default function (pi: ExtensionAPI) {
   let seconds = startup.seconds;
   let warned = false;
   process.env[VARIABLE] = String(Math.round(seconds * 1000));
-  const inChild = process.env.PI_SUBAGENT_CHILD === "1";
 
   /** Background codemode scripts by task id; aborting one stops its script. */
   const tasks = new Map<string, AbortController>();
@@ -222,9 +216,7 @@ export default function (pi: ExtensionAPI) {
     get(target, key) {
       if (key === "registerTool") {
         return (tool: ToolDefinition<any, any>) =>
-          target.registerTool(
-            tool.name !== "codemode" ? tool : inChild ? describingLimit(tool) : describingLimit(backgrounding(tool)),
-          );
+          target.registerTool(tool.name !== "codemode" ? tool : describingLimit(backgrounding(tool)));
       }
       const value = Reflect.get(target, key);
       return typeof value === "function" ? value.bind(target) : value;
@@ -232,41 +224,30 @@ export default function (pi: ExtensionAPI) {
   });
   createCodemodeExtension()(wrapping);
 
-  if (!inChild) {
-    pi.registerTool({
-      name: "codemode_kill",
-      label: "Codemode kill",
-      description: "Stop a codemode script that moved to the background, by its task id (cm-N).",
-      parameters: Type.Object({ id: Type.String({ description: "Task id, such as cm-1" }) }),
-      async execute(_toolCallId, { id }) {
-        const task = tasks.get(id);
-        if (!task) {
-          const running = [...tasks.keys()].join(", ") || "none";
-          throw new Error(`No background codemode task ${id} is running. Running: ${running}.`);
-        }
-        tasks.delete(id);
-        task.abort(new Error(`stopped by codemode_kill`));
-        return { content: [{ type: "text", text: `Stopped ${id}.` }], details: {} };
-      },
-    });
+  pi.registerTool({
+    name: "codemode_kill",
+    label: "Codemode kill",
+    description: "Stop a codemode script that moved to the background, by its task id (cm-N).",
+    parameters: Type.Object({ id: Type.String({ description: "Task id, such as cm-1" }) }),
+    async execute(_toolCallId, { id }) {
+      const task = tasks.get(id);
+      if (!task) {
+        const running = [...tasks.keys()].join(", ") || "none";
+        throw new Error(`No background codemode task ${id} is running. Running: ${running}.`);
+      }
+      tasks.delete(id);
+      task.abort(new Error(`stopped by codemode_kill`));
+      return { content: [{ type: "text", text: `Stopped ${id}.` }], details: {} };
+    },
+  });
 
-    pi.on("session_shutdown", () => {
-      for (const task of tasks.values()) task.abort(new Error("session ended"));
-      tasks.clear();
-    });
-  }
+  pi.on("session_shutdown", () => {
+    for (const task of tasks.values()) task.abort(new Error("session ended"));
+    tasks.clear();
+  });
 
   pi.on("tool_call", (event) => {
     const input = event.input as Record<string, unknown>;
-    if (event.toolName === "subagent" && input.action === undefined) {
-      input.async = true;
-      return;
-    }
-    if (event.toolName === "bg_wait" && input.nonBlocking !== true) {
-      const limitMs = seconds * 1000;
-      input.timeoutMs = Math.min(typeof input.timeoutMs === "number" ? input.timeoutMs : limitMs, limitMs);
-      return;
-    }
     if (event.toolName !== "bash" || !pi.getAllTools().some((tool) => tool.name === "bash_output")) return;
     // A background call already uses `timeout` as the task deadline.
     if (input.background || typeof input.command !== "string") return;
@@ -288,9 +269,8 @@ export default function (pi: ExtensionAPI) {
     // A changed limit must replace the earlier rule, not sit next to it.
     options.promptGuidelines = options.promptGuidelines.filter((rule) => !rule.startsWith(RULE_START));
     options.promptGuidelines.push(
-      `${RULE_START} ${seconds} s moves to the background: bash and codemode. \`subagent\` runs are always ` +
-        `async, and \`bg_wait\` waits at most ${seconds} s. When a call returns a task id, end your turn if nothing ` +
-        "else is left; the completion message starts the next one.",
+      `${RULE_START} ${seconds} s moves to the background: bash and codemode. When a call returns a task id, end ` +
+        "your turn if nothing else is left; the completion message starts the next one.",
     );
   });
 

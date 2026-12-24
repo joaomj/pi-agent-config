@@ -10,9 +10,8 @@ My rules, prompt templates, skills, and extensions for the
   only questions that only you can answer. The `shared-rules` extension adds
   the rules to the system prompt, so none of your files change.
 - **No stuck terminal.** [`foreground-limit`](extensions/foreground-limit.ts)
-  moves any `bash` or `codemode` call to the background after 20 s, makes
-  `subagent` runs async, and caps `bg_wait` at 20 s. A message reports when the
-  work ends. The agent keeps working instead of waiting.
+  moves any `bash` or `codemode` call to the background after 20 s. A message
+  reports when the work ends. The agent keeps working instead of waiting.
 - **One copy only.** [`duplicate-guard`](extensions/duplicate-guard.ts) stops
   Pi at startup, with both sources named, when the package is configured twice.
   Two copies register the same tools, and Pi then does not start.
@@ -30,17 +29,15 @@ My rules, prompt templates, skills, and extensions for the
   contract, code, and open PRs. CI, review, and merge stay with you. You
   decide at two gates for the whole batch; between them each ticket builds
   unattended in its own worktree, and the agent decides what it can undo and
-  gives its reasons in the commits. The `ticket-harness` extension keeps a
-  build working until the contract's done check passes, within a 25-minute
-  budget, and stops repeated failures; a fresh `reviewer` subagent checks the
-  diff before the PR. See [The pstack workflow](docs/pstack.md).
+  gives its reasons in the commits. The `ticket-harness` extension reads the
+  contract from the file the ticket skill writes in the worktree's Git
+  directory and keeps a build working until its done check passes, within a
+  25-minute budget, and stops repeated failures. See [The pstack workflow](docs/pstack.md).
 - **Permission checks.**
   [`@gotgenes/pi-permission-system`](https://www.npmjs.com/package/@gotgenes/pi-permission-system)
   asks or denies before tool calls, MCP calls from `codemode` included. The
   package keeps the policy current: it blocks credential reads and asks before
   pushes, PR and issue writes, and Atlassian and Slack writes.
-  [`pi-subagents`](https://www.npmjs.com/package/pi-subagents) runs child
-  sessions under the same checks.
 - **Secrets the agent never sees.** With
   [`proton-pass-placeholders`](extensions/proton-pass-placeholders.ts), the
   agent writes `{{pass://Vault/Item/field}}` in a command. The value comes from
@@ -57,10 +54,10 @@ My rules, prompt templates, skills, and extensions for the
   extension connects to it over Tailscale.
 - **Commands and skills.** The [`/bro`](prompts/bro.md) command restates
   the last reply in plain words. [Skills](skills/) cover the pstack ticket
-  flow, review of a change against its ticket, technical writing,
-  verification skills, self-improvement from session logs and repository
+  flow, technical writing, self-improvement from session logs and repository
   history, Proton Pass credentials, your own browser, and chat messages in
-  your own voice ([`chat-prose`](skills/writing/chat-prose/SKILL.md)).
+  your own voice. The [`/review`](prompts/review.md) prompt checks a change
+  against its ticket when you ask for one ([`chat-prose`](skills/writing/chat-prose/SKILL.md)).
 
 The package does not change your providers, models, or MCP servers. It does
 write your permission policy: the [shipped rules](permissions/pi-permission-system.json)
@@ -101,6 +98,8 @@ each step and asks you where a decision is needed.
   what it costs.
 - [Workflow scope](docs/tech-context.md) and [Model setup](docs/model-setup.md).
 - [Contributing](CONTRIBUTING.md): checks and releases.
+- [Evals](evals/README.md): tasks that score this package by outcome,
+  full package versus bare Pi.
 - [Next steps](docs/next-steps.md): open work on the ticket flow.
 
 Retain the license notices when you copy resources, including
