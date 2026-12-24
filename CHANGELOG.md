@@ -2,6 +2,17 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.16.1] - 2026-12-24
+
+### Changed
+
+- Use the actual scratch install path in skill validation
+- Point skill validation at the scratch install path
+- Fix the package check findings from the release review
+- Fix the ticket skill frontmatter; check for skill warnings
+- Point the duplicate-guard check at the checkout copy
+- Guard against duplicate package entries at install and release
+
 ## [v0.16.0] - 2026-12-24
 
 ### Changed

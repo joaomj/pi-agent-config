@@ -32,10 +32,10 @@ the same tool.
 1. Install the package:
 
    ```bash
-   pi install git:github.com/joaomj/pi-agent-config@v0.16.0
+   pi install git:github.com/joaomj/pi-agent-config@v0.16.1
    ```
 
-   The last line reads `Installed git:github.com/joaomj/pi-agent-config@v0.16.0`.
+   The last line reads `Installed git:github.com/joaomj/pi-agent-config@v0.16.1`.
 
 2. Check that every extension loads:
 
@@ -156,7 +156,7 @@ and exclude what you do not want. For example, to drop session auto-naming:
 
 ```json
 {
-  "source": "git:github.com/joaomj/pi-agent-config@v0.16.0",
+  "source": "git:github.com/joaomj/pi-agent-config@v0.16.1",
   "extensions": [
     "!extensions/session-auto-name.ts"
   ]
