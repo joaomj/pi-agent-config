@@ -10,7 +10,7 @@
 #
 # Scoring is the task's check.sh exit code on the repo the agent leaves
 # behind. Each row: variant, task, PASS|FAIL, seconds, input tokens,
-# output tokens, first-request chars (system prompt sections of the first
+# cache-read tokens, output tokens, first-request chars (system prompt sections of the first
 # request, a proxy for the per-request prefix cost). Tokens come from the
 # session file's usage records.
 #
@@ -80,19 +80,19 @@ fi
 stats() {
   node -e '
     const fs = require("fs");
-    let input = 0, output = 0, sysChars = 0;
+    let input = 0, cache = 0, output = 0, sysChars = 0;
     for (const line of fs.readFileSync(process.argv[1], "utf8").split("\n")) {
       if (!line) continue;
       let entry;
       try { entry = JSON.parse(line); } catch { continue; }
       const u = entry.message?.usage;
-      if (u) { input += u.input ?? 0; output += u.output ?? 0; }
+      if (u) { input += u.input ?? 0; cache += u.cacheRead ?? 0; output += u.output ?? 0; }
       if (!sysChars && entry.message?.role === "system" && entry.message.sections) {
         sysChars = JSON.stringify(entry.message.sections).length;
       }
     }
-    console.log(`${input}\t${output}\t${sysChars}`);
-  ' "$1" 2>/dev/null || printf '0\t0\t0'
+    console.log(`${input}\t${cache}\t${output}\t${sysChars}`);
+  ' "$1" 2>/dev/null || printf '0\t0\t0\t0'
 }
 
 for task in "${tasks[@]}"; do

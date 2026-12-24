@@ -19,7 +19,7 @@ KEEP=1 evals/run.sh full       # also keep session logs under evals/results/
 ```
 
 Each run prints one TSV row: variant, task, PASS/FAIL, wall-clock seconds,
-input tokens, output tokens, and first-request chars (the system-prompt
+input tokens, cache-read tokens, output tokens, and first-request chars (the system-prompt
 sections of the first request — the fixed prefix every later request in
 the session also pays, so comparing it across variants attributes the
 token premium before any trimming). PASS means the task's `check.sh` exits 0 on
