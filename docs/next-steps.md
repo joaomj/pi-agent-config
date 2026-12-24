@@ -48,18 +48,3 @@ Still open:
 Account settings, such as the room or channel for a machine, live in each
 account's local configuration. Never write a client's name, room, or channel
 to this repository or its commit messages.
-
-## Builds as subagents instead of headless runs
-
-Subagents would give status, steering, resume, and managed worktrees. Two
-costs, read from the permission system's source and not yet tested:
-
-- A subagent's permission asks go to the operator's session and wait up to
-  `forwardingTimeoutMs` (10 min), instead of being denied, so a build can
-  wait on the operator again.
-- A forwarded ask drops the child's working directory, so the
-  `ticket-worktree` link cannot tell whether a path is inside the worktree.
-
-To settle it, run a subagent in a scratch worktree that runs `rm scratch`,
-and see where the ask goes. Switch only if the build can go on without the
-operator.

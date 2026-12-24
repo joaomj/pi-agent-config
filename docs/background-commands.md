@@ -10,8 +10,6 @@ applies it to each tool:
 | --- | --- |
 | `bash` | [`pi-bg-bash`](https://pi.dev/packages/pi-bg-bash) moves the command to a background task. |
 | `codemode` | The script keeps running as task `cm-N`. `codemode_kill` stops it. |
-| `subagent` | Every run is async, so the call returns at once and pi-subagents reports the end. |
-| `bg_wait` | The wait ends at the limit. |
 
 Time spent on a permission dialog does not count: the call starts only after
 you approve it.
@@ -40,9 +38,6 @@ the call returns a task id; the script keeps its own abort signal, so Esc no
 longer stops it. Its result arrives as a message. Ending the session stops
 every background script.
 
-In a subagent child (`PI_SUBAGENT_CHILD=1`) `foreground-limit` registers
-`codemode` unwrapped, so it stays in the foreground, because the child ends
-with its run and a script still running would be lost.
 
 ## Change the limit
 

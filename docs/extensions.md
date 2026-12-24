@@ -28,8 +28,7 @@ and `bash_kill` tools, the `/bg` command, and the `ctrl+shift+b` shortcut.
 
 This package adds [`foreground-limit`](../extensions/foreground-limit.ts), which
 sets the limit to 20 seconds instead of 120, applies it also to calls that set
-`timeout` or start with `sleep`, and applies it to `codemode`, `subagent`, and
-`bg_wait` too. Change it with `PI_BG_BASH_PROMOTE_MS` (milliseconds) or
+`timeout` or start with `sleep`, and applies it to `codemode` too. Change it with `PI_BG_BASH_PROMOTE_MS` (milliseconds) or
 `/bgtimer <seconds>`. See [Background commands](background-commands.md).
 
 Task logs live under `$XDG_STATE_HOME/pi-bg/`, outside the project.
@@ -89,17 +88,6 @@ tools with Jira, Confluence, or Bitbucket in their names ask.
 Known gap: an option between `git commit` and its message, such as `--author`
 or `--no-gpg-sign`, is not matched by any rule. The global `commit.gpgsign`
 default is the backstop.
-
-### Subagents
-
-[`pi-subagents`](https://www.npmjs.com/package/pi-subagents) 0.89.2 adds the
-`subagent` tool, which runs child agent sessions, and its usage skill. The
-package's read-only [`scout`](../agents/scout.md) replaces its built-in agent
-of that name. A background child loads your extensions, so the permission
-checks also apply in a writing child, and the child forwards an `ask` to your
-interactive session. In print mode (`pi -p`) nothing serves the request, so it
-is denied. The package does not load its prompt templates or its
-`council-mode` skill.
 
 ### User browser
 

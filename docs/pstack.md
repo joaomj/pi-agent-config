@@ -50,12 +50,9 @@ While a contract holds, the harness also:
 
 `scripts/check-ticket-harness.sh` tests this.
 
-Before Gate B, one `reviewer` subagent reads each diff with no memory of
-writing it. The build fixes each kept finding before the PR opens.
-
 At Gate B the agent also proposes lines for the repository's `AGENTS.md`, from
-review findings and your Gate A corrections that show a repository convention
-a future agent would miss again. Each line you approve lands as its own commit
+your Gate A corrections and the failures the done checks caught that show a
+repository convention a future agent would miss again. Each line you approve lands as its own commit
 in the ticket's PR.
 
 Between gates the agent makes every choice it can undo, gives its reason in
@@ -69,22 +66,9 @@ agent continues from the ticket's branch and PR.
 
 | Command | Use |
 |---|---|
-| `/skill:review-ticket <commit\|branch> <ticket>` | Check a finished change against its ticket in a fresh session: one verdict per criterion with `file:line` proof, and only findings a command reproduces |
-| `/skill:show-me-your-work` | Keep a decision log for other long work |
-| `/skill:create-verification-skill` | Generate a skill that drives a repository's app and saves evidence |
-| `/skill:maintain-verification-skill` | Check that such a skill still matches the app |
+| `/review <commit\|branch> <ticket>` | Check a finished change against its ticket in a fresh session: one verdict per criterion with `file:line` proof, and only findings a command reproduces |
 | `/skill:improve-me [reflect \| repo]` | Turn repeated mistakes into checks, scripts, or rule edits. With no argument, from the last 14 days of sessions; `reflect`, from this session; `repo`, from this repository's history, committing the fixes on a new branch |
 | `/bro` | Restate the last reply in plain words |
-
-## Where client data lives
-
-Nothing client-specific goes into this repository. On the account that works
-for a client:
-
-| Data | Location |
-|---|---|
-| Decision logs | `~/.pi/agent/pstack/logs/` |
-| Verification skills | `~/.pi/agent/skills/verify-<app>/` |
 
 ## Set up an account
 
@@ -94,26 +78,6 @@ for a client:
    Atlassian servers and `gh` issue writes, as
    [Permission checks](extensions.md#permission-checks) describes. For another
    tracker, add ask rules for its write tools to `local.json`.
-
-## Subagents
-
-The package ships one agent. `scout` replaces the `pi-subagents` built-in of
-that name. It can only read: its tools are `read`, `grep`, `find`, and `ls`.
-It runs in the background and loads your extensions, so it can use the same
-model providers as your session.
-
-Writing subagents, such as the built-in `worker`, also load your permission
-extension. A child forwards its permission prompts to your
-interactive session; in print mode they are denied.
-
-The package sets no subagent models. A subagent uses your session's model
-unless you choose another in `~/.pi/agent/settings.json`, for example a
-different model for `reviewer`, so it does not share the author's blind
-spots:
-
-```json
-{ "subagents": { "agentOverrides": { "reviewer": { "model": "<provider>/<model>" } } } }
-```
 
 ## Keep the port current
 
