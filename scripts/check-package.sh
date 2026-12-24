@@ -168,6 +168,14 @@ grep -q "configured more than once" <<<"${dup_out}" || die "duplicate-guard did 
 grep -q "pi remove ${repo_root}" <<<"${dup_out}" \
   || die "duplicate-guard error does not name the pi remove command for the extra entry"
 
+# No skill may ship with frontmatter Pi cannot parse; Pi warns at startup and
+# drops the skill instead of failing the run.
+skill_out="$(cd "${work}" && pi --help 2>&1 || true)"
+if grep -q "Skill warnings" <<<"${skill_out}"; then
+  printf '%s\n' "${skill_out}" >&2
+  die "a shipped skill has unparseable frontmatter"
+fi
+
 node - "${work}/request.json" "${work}/run.log" "${repo_root}/AGENTS.md" <<'EOF'
 import { readFileSync } from "node:fs";
 const [requestPath, logPath, rulesPath] = process.argv.slice(2);
