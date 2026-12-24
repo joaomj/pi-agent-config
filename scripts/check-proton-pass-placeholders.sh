@@ -7,7 +7,10 @@
 #    and in double quotes, while foreground-limit and pi-bg-bash also handle the
 #    call; the model sees only the concealed form, never the value.
 # 2. A direct `pass-cli item list` is refused; `pass-cli info` runs.
-# 3. A placeholder without a field is refused.
+# 3. A placeholder in single quotes after an apostrophe in a `#` comment still
+#    resolves in single quotes.
+# 4. Wrapped (`env -u`, `timeout`), quoted, and look-alike (`info-leak`) direct
+#    pass-cli calls are refused.
 #
 #   scripts/check-proton-pass-placeholders.sh
 #
@@ -88,11 +91,37 @@ ref='pass://Work/Some Item/password'
 # the model writes.
 export EXPECTED=stub-secret-password
 check_values="[ '{{${ref}}}' = \"\$EXPECTED\" ] && [ \"{{${ref}}}\" = \"\$EXPECTED\" ] && [ {{${ref}}} = \"\$EXPECTED\" ] && echo MATCH\"\"ED; echo shown={{${ref}}}"
+comment_check=$(printf "# don't log the token\n[ '{{%s}}' = \"%s\" ] && echo MATCHEDCOMMENT" "${ref}" '$EXPECTED')
+comment_direct=$(printf "# don't forget\npass-cli item list")
+escaped_direct=$(printf 'echo "a\\"b"; pass-cli item list')
+comment_mid=$(printf "echo hi # don't\npass-cli item list")
 cat > "${work}/scenario.json" <<EOF
 [{"tool":"bash","args":{"command":$(json "${check_values}"),"timeout":60}},
  {"tool":"bash","args":{"command":"pass-cli item list --vault-name Work"}},
  {"tool":"bash","args":{"command":"pass-cli info"}},
  {"tool":"bash","args":{"command":$(json "echo {{pass://Work/Some Item}}")}},
+ {"tool":"bash","args":{"command":$(json "${comment_check}")}},
+ {"tool":"bash","args":{"command":"env -u FOO pass-cli item list"}},
+ {"tool":"bash","args":{"command":"timeout 5 pass-cli item list"}},
+ {"tool":"bash","args":{"command":"pass-cli info-leak"}},
+ {"tool":"bash","args":{"command":"'pass-cli' item list"}},
+ {"tool":"bash","args":{"command":"/bin/bash -c 'pass-cli item list'"}},
+ {"tool":"bash","args":{"command":"bash -lc 'pass-cli item list'"}},
+ {"tool":"bash","args":{"command":"env -S 'pass-cli item list'"}},
+ {"tool":"bash","args":{"command":"sudo -C 3 pass-cli item list"}},
+ {"tool":"bash","args":{"command":"exec -a foo pass-cli item list"}},
+ {"tool":"bash","args":{"command":"/usr/bin/env pass-cli item list"}},
+ {"tool":"bash","args":{"command":$(json "${comment_direct}")}},
+ {"tool":"bash","args":{"command":$(json "${escaped_direct}")}},
+ {"tool":"bash","args":{"command":"env -S'pass-cli item list'"}},
+ {"tool":"bash","args":{"command":"bash -c -- 'pass-cli item list'"}},
+ {"tool":"bash","args":{"command":"bash -o pipefail -c 'pass-cli item list'"}},
+ {"tool":"bash","args":{"command":$(json "${comment_mid}")}},
+ {"tool":"bash","args":{"command":"{ pass-cli item list; }"}},
+ {"tool":"bash","args":{"command":"if true; then pass-cli item list; fi"}},
+ {"tool":"bash","args":{"command":"! pass-cli item list"}},
+ {"tool":"bash","args":{"command":"eval pass-cli item list"}},
+ {"tool":"bash","args":{"command":"bash <<< \"pass-cli item list\""}},
  {"text":"Done."}]
 EOF
 
@@ -121,7 +150,7 @@ EOF
 
 requests="${work}/requests.jsonl"
 nth() { sed -n "${1}p" "${requests}"; }
-[[ $(wc -l < "${requests}") -eq 5 ]] || { cat "${work}/run.log" >&2; die "expected 5 model requests, got $(wc -l < "${requests}")"; }
+[[ $(wc -l < "${requests}") -eq 27 ]] || { cat "${work}/run.log" >&2; die "expected 27 model requests, got $(wc -l < "${requests}")"; }
 
 nth 2 | grep -q 'MATCHED' || { nth 2 | tail -c 1500 >&2; die "the command did not receive the value in every quoting form"; }
 nth 2 | grep -q 'shown=<concealed by Proton Pass>' || die "the value was not concealed in the output"
@@ -134,5 +163,13 @@ grep -q '^item' "${PASS_STUB_LOG}" && die "pass-cli item list ran"
 echo "OK: a direct pass-cli item list is refused, and pass-cli info runs"
 
 nth 5 | grep -q 'names no field' || die "a placeholder without a field was not refused"
-[[ $(grep -c '^run' "${PASS_STUB_LOG}") -eq 1 ]] || die "expected one pass-cli run, got $(grep -c '^run' "${PASS_STUB_LOG}")"
+[[ $(grep -c '^run' "${PASS_STUB_LOG}") -eq 2 ]] || die "expected two pass-cli runs, got $(grep -c '^run' "${PASS_STUB_LOG}")"
 echo "OK: a placeholder without a field is refused"
+
+nth 6 | grep -q 'MATCHEDCOMMENT' || die "a placeholder after an apostrophe in a comment did not resolve in single quotes"
+echo "OK: a comment apostrophe does not corrupt the quoting of a later placeholder"
+for n in 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27; do
+  nth $n | grep -q 'Do not call pass-cli directly' || die "a wrapped, quoted, or look-alike direct pass-cli call was not refused (request ${n})"
+done
+grep -q '^item' "${PASS_STUB_LOG}" && die "a wrapped or quoted direct pass-cli call ran"
+echo "OK: wrapped, quoted, and look-alike direct pass-cli calls are refused"

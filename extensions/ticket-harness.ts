@@ -363,17 +363,43 @@ function parseContractFile(content: string): Contract | undefined {
 function isRoutine(command: string, worktree: string): boolean {
   const text = command.trim();
   if (UNPLAIN.test(text)) return false;
+  // `npm install` is routine only as a local install: flags that target a
+  // global or external prefix (`-g`, `--global`, `--prefix`, `-C`,
+  // `--location=global`) mutate directories outside the worktree.
+  if (/^npm\s+(?:install|i|ci)(?:\s|$)/.test(text)) {
+    const words = text.split(/\s+/);
+    for (let w = 0; w < words.length; w++) {
+      const word = words[w];
+      if (/^-[A-Za-z]*g/.test(word) && !word.startsWith("--")) return false;
+      if (/^--global(?:=|$)/.test(word) || word.startsWith("--prefix")) return false;
+      if (/^-[A-Za-z]*C/.test(word) && !word.startsWith("--")) return false;
+      if (word === "--location=global" || (word === "--location" && words[w + 1] === "global")) return false;
+      if (/^-[A-Za-z]*L=global$/.test(word)) return false;
+      if ((word === "-L" || /^-[A-Za-z]*L$/.test(word)) && words[w + 1] === "global") return false;
+    }
+  }
   if (ROUTINE.test(text)) return true;
   const [name, ...args] = text.split(/\s+/);
   if (!PATH_COMMANDS.has(name)) return false;
   // Words that start with a dash are options until `--`; every word after it is a path.
+  // Long options are not routine: `--reference=...` would otherwise masquerade as
+  // chmod's mode operand and smuggle its target past the check below.
   const operands: string[] = [];
   let options = true;
   for (const arg of args) {
     if (options && arg === "--") options = false;
+    else if (options && arg.startsWith("--")) return false;
+    else if (options && name === "chmod" && /^-[A-Za-z]*[LH]/.test(arg)) return false;
     else if (!options || !arg.startsWith("-")) operands.push(arg);
   }
+  // A trailing slash (or `/.`) dereferences a symlink operand: `rm -rf link/`
+  // deletes the target's contents, not the link, so such operands are never routine.
+  if (operands.some((path) => /\/\.?$/.test(path))) return false;
+  // A `..` segment can step out through a symlink (`link/../target`); resolving
+  // it lexically first would hide the escape, so such paths are never routine.
+  if (operands.some((path) => path.split("/").includes(".."))) return false;
   // chmod's first operand is the mode.
+  if (name === "chmod" && !/^(?:[0-7]{3,4}|[augo]*[=+-][rwxXstugo]*)$/.test(operands[0] ?? "")) return false;
   const paths = operands.slice(name === "chmod" ? 1 : 0);
   return paths.length > 0 && paths.every((path) => inside(resolve(worktree, path), worktree, name === "chmod"));
 }

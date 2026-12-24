@@ -12,7 +12,8 @@
 # 5. In the contract's worktree the permission link allows a routine command
 #    that would otherwise ask (and, in print mode, be denied); a non-routine
 #    command, a path outside the worktree, a chain that leaves the worktree,
-#    a dash path after --, and a session elsewhere still ask.
+#    a dash path after --, a symlink/.. escape, a chmod --reference target,
+#    and a session elsewhere still ask.
 # 6. ask_user is blocked while a contract holds.
 # 7. A command that failed the same way 3 times is blocked the 4th time.
 # 8. Once the time budget is spent, tool calls are blocked and the run ends
@@ -160,13 +161,24 @@ echo "OK: an added line that names the ticket key makes the agent continue, and 
 
 # 5. The permission link.
 contract true T-5
-touch "${repo}/scratch" "${work}/outside" "${work}/outside-mode" "${work}/outside-cd"
+touch "${repo}/scratch" "${repo}/scratch2" "${work}/outside" "${work}/outside-mode" "${work}/outside-cd" \
+  "${work}/outside-dotdot" "${work}/outside-ref" "${work}/ref755"
+chmod 600 "${work}/outside-ref"; chmod 755 "${work}/ref755"
+touch "${work}/outside-slash" "${work}/outside-model2"; chmod 600 "${work}/outside-model2"
 mkdir "${repo}/keepdir" "${repo}/-"
+mkdir "${work}/fakepkg"
+printf '{"name":"fakepkg","version":"1.0.0"}\n' > "${work}/fakepkg/package.json"
+ln -s "${work}/outside-model2" "${repo}/keepdir/model-link"
 ln -s "${work}" "${repo}/up"
 ln -s "${work}/outside-mode" "${repo}/mode-link"
 run "[$(bash_step 'rm scratch'), $(bash_step 'rmdir keepdir'), $(bash_step "rm ${work}/outside"),
   $(bash_step 'rm up/outside'), $(bash_step 'chmod 755 mode-link'), $(bash_step 'rm -r .'), $(bash_step "cd ${work} && rm outside-cd"),
-  $(bash_step 'rm scratch -- -/../../outside'), {\"text\":\"Finished.\"}]"
+  $(bash_step 'rm scratch -- -/../../outside'), $(bash_step 'rm up/../outside-dotdot'),
+  $(bash_step "chmod --reference=${work}/ref755 ${work}/outside-ref scratch2"),
+  $(bash_step 'rm -rf up/'), $(bash_step 'chmod -RL 755 keepdir'),
+  $(bash_step "npm install -g --prefix ${work}/pp ${work}/fakepkg"),
+  $(bash_step "npm install --global=true --prefix ${work}/pp2 ${work}/fakepkg"),
+  $(bash_step "npm install -Dg --prefix ${work}/pp4 ${work}/fakepkg"), {\"text\":\"Finished.\"}]"
 [[ -e "${repo}/scratch" ]] && die "link: a routine rm in the worktree did not run"
 [[ -e "${work}/outside" ]] || die "link: an rm outside the worktree ran without a prompt"
 [[ "$(stat -f %Lp "${work}/outside-mode" 2>/dev/null || stat -c %a "${work}/outside-mode")" != 755 ]] \
@@ -174,9 +186,18 @@ run "[$(bash_step 'rm scratch'), $(bash_step 'rmdir keepdir'), $(bash_step "rm $
 [[ -d "${repo}/.git" ]] || die "link: rm -r . ran without a prompt"
 [[ -e "${work}/outside-cd" ]] || die "link: cd out of the worktree, then rm, ran without a prompt"
 [[ -e "${work}/outside" ]] || die "link: a dash path after -- that leaves the worktree ran without a prompt"
+[[ -e "${work}/outside-dotdot" ]] || die "link: an rm through a symlink/.. path outside the worktree ran without a prompt"
+[[ ! -e "${work}/pp" ]] || die "link: an npm install -g/--prefix outside the worktree ran without a prompt"
+[[ ! -e "${work}/pp2" && ! -e "${work}/pp4" ]] || die "link: an npm install with --global=true or -Dg outside the worktree ran without a prompt"
+[[ -e "${work}/outside-slash" ]] || die "link: an rm -rf through a trailing-slash symlink outside the worktree ran without a prompt"
+[[ "$(stat -f %Lp "${work}/outside-model2" 2>/dev/null || stat -c %a "${work}/outside-model2")" != 755 ]] \
+  || die "link: a recursive chmod -L through a symlink outside the worktree ran without a prompt"
+[[ "$(stat -f %Lp "${work}/outside-ref" 2>/dev/null || stat -c %a "${work}/outside-ref")" != 755 ]] \
+  || die "link: a chmod --reference outside the worktree ran without a prompt"
 rmdir "${repo}/-"
 rm "${repo}/up" "${repo}/mode-link"
 [[ -d "${repo}/keepdir" ]] || die "link: a non-routine command ran without a prompt"
+rm "${repo}/keepdir/model-link"
 rmdir "${repo}/keepdir"
 other="${work}/other"
 git init -q "${other}"
