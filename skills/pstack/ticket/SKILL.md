@@ -75,7 +75,19 @@ Gate A: the operator approves or corrects the contracts.
 For each approved ticket, create its worktree and branch, and write the
 approved contract, with the operator's answers folded in, to the path
 `git -C <worktree> rev-parse --path-format=absolute --git-path ticket-contract.md`
-prints. Then start `scripts/build.sh <worktree>` as a background bash task with
+prints, in this form (the ticket harness reads the header itself; no tool
+call activates the contract):
+
+```text
+Key: <KEY>
+Worktree: <absolute worktree path>
+Base: <base ref>
+Done: <done command>
+---
+<the approved contract text>
+```
+
+Then start `scripts/build.sh <worktree>` as a background bash task with
 a `timeout` of 2400 seconds, one per ticket, all at once. End the turn; each
 build's completion message starts the next one.
 
@@ -112,12 +124,12 @@ change. Remove each worktree once its PR is open, and end with the PR links.
 This section is for the headless run that `scripts/build.sh` starts in the
 ticket's worktree.
 
-Call `ticket_contract` with the key, this worktree's path, the base, the Done
-command, and the contract text from the file the prompt names. From then on,
-the harness shows the minutes used against the time budget, runs the Done
-command before you finish, and checks that tracked files are committed and
-that no added line names the ticket key. When a check fails, you continue.
-When the budget is spent, tool calls stop and you reply with a catch-up.
+The harness loads the contract from the file the prompt names (its header
+carries the key, worktree, base, and Done command). From then on, it shows
+the minutes used against the time budget, runs the Done command before you
+finish, and checks that tracked files are committed and that no added line
+names the ticket key. When a check fails, you continue. When the budget is
+spent, tool calls stop and you reply with a catch-up.
 
 Run the done check on the real artifact. A verification skill for this
 repository, when one exists, is the proof surface. For a bug, reproduce it on

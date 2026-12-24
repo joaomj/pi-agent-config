@@ -2,8 +2,10 @@
  * Holds an approved ticket contract and keeps the agent from settling while
  * the contract's done check fails.
  *
- * The ticket skill calls `ticket_contract` once the operator approves the
- * contract at Gate A. From then on:
+ * The ticket skill writes the approved contract to `ticket-contract.md`
+ * (in the worktree's Git path) at Gate A, with a `Key:`/`Worktree:`/`Base:`/
+ * `Done:` header over the contract text. This extension loads that file
+ * itself, so no tool call is needed to activate a contract. From then on:
  *
  * - the contract stays in the system prompt, so compaction cannot drop it;
  * - before the agent settles, the done command runs in the worktree, the
@@ -34,16 +36,19 @@
  *   plainly (expansions, quotes, redirects) still asks. The policy turns the
  *   link on in `authorizerChain`.
  *
- * The contract lives in the tool result details, so a resumed session gets it
- * back, and it ends when the worktree is removed after the PR opens.
+ * A resumed session reloads the contract from the file, and it ends when
+ * the worktree is removed after the PR opens. Sessions started before this
+ * file format still restore their contract from the old `ticket_contract`
+ * tool results.
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-const TOOL = "ticket_contract";
+const LEGACY_TOOL = "ticket_contract";
+const CONTRACT_FILE = "ticket-contract.md";
 const SECTION = "ticket_contract";
 const MAX_CONTINUATIONS = 2;
 const DONE_TIMEOUT_MS = 300_000;
@@ -109,7 +114,7 @@ export default function (pi: ExtensionAPI) {
   const restore = (ctx: ExtensionContext) => {
     contract = undefined;
     for (const entry of ctx.sessionManager.getBranch()) {
-      if (entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === TOOL) {
+      if (entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === LEGACY_TOOL) {
         contract = (entry.message.details as { contract?: Contract } | undefined)?.contract ?? contract;
       }
     }
@@ -119,12 +124,17 @@ export default function (pi: ExtensionAPI) {
   const budgetSpent = () => minutesUsed() >= budget.minutes;
 
   pi.on("session_start", async (_event, ctx) => {
-    restore(ctx);
+    contract = (await loadFromFile(ctx)) ?? undefined;
+    if (!contract) restore(ctx);
+    if (contract) recordedAt = Date.now();
     sessionCwd = ctx.cwd;
     if (budget.error) ctx.ui.notify(budget.error, "warning");
     await registerLink(ctx);
   });
-  pi.on("session_tree", async (_event, ctx) => restore(ctx));
+  pi.on("session_tree", async (_event, ctx) => {
+    contract = (await loadFromFile(ctx)) ?? contract;
+    if (!contract) restore(ctx);
+  });
   pi.on("session_shutdown", () => {
     disposeLink?.();
     disposeLink = undefined;
@@ -177,43 +187,39 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
-  pi.registerTool({
-    name: TOOL,
-    label: "Ticket contract",
-    description:
-      "Record the ticket contract the operator approved at Gate A. Before you settle, the harness then runs the " +
-      "done command in the worktree, checks that tracked files are committed, and checks that no line added since " +
-      "the base names the ticket key. Calling it again replaces the contract.",
-    promptSnippet: "Record the approved ticket contract so its done check runs before you settle",
-    parameters: {
-      type: "object",
-      properties: {
-        key: { type: "string", description: "Ticket key, as in the contract's Ticket line" },
-        worktree: { type: "string", description: "Absolute path of the ticket's worktree" },
-        base: { type: "string", description: "The ref the branch started from, such as origin/main" },
-        done: { type: "string", description: "The contract's Done command, run with bash in the worktree" },
-        text: { type: "string", description: "The approved contract text" },
-      },
-      required: ["key", "worktree", "base", "done", "text"],
-      additionalProperties: false,
-    } as any,
-    async execute(_id, params: Contract) {
-      const problems = [];
-      if (!isAbsolute(params.worktree) || !existsSync(params.worktree)) problems.push(`worktree ${params.worktree} is not an existing absolute path`);
-      if (!params.done.trim()) problems.push("done is empty");
-      else if (isAbsolute(params.worktree) && existsSync(params.worktree)) {
-        const base = await pi.exec("git", ["-C", params.worktree, "rev-parse", "--verify", `${params.base}^{commit}`], { timeout: 30_000 });
-        if (base.code !== 0) problems.push(`base ${params.base} is not a commit in ${params.worktree}`);
-      }
-      if (problems.length > 0) throw new Error(`${TOOL}: ${problems.join("; ")}. Create the worktree first, then call ${TOOL} again.`);
-      contract = { ...params };
-      recordedAt = Date.now();
-      return {
-        content: [{ type: "text", text: `Contract for ${params.key} recorded. Its done check runs in ${params.worktree} before you settle.` }],
-        details: { contract },
-      };
-    },
-  });
+  /** The contract in the file the ticket skill writes, when this session's repo has one. */
+  async function loadFromFile(ctx: ExtensionContext): Promise<Contract | undefined> {
+    const located = await pi.exec(
+      "git",
+      ["-C", ctx.cwd, "rev-parse", "--path-format=absolute", "--git-path", CONTRACT_FILE],
+      { timeout: 10_000 },
+    );
+    if (located.code !== 0) return undefined;
+    const path = located.stdout.trim();
+    if (!path || !existsSync(path)) return undefined;
+    const parsed = parseContractFile(readFileSync(path, "utf8"));
+    if (!parsed) {
+      ctx.ui.notify(`ticket-harness: ${path} is not a readable contract file (Key/Worktree/Base/Done header, then ---); ignoring it.`, "warning");
+      return undefined;
+    }
+    const problems = await validateContract(parsed);
+    if (problems.length) {
+      ctx.ui.notify(`ticket-harness: contract in ${path} is invalid: ${problems.join("; ")}. Ignoring it.`, "warning");
+      return undefined;
+    }
+    return parsed;
+  }
+
+  async function validateContract(params: Contract): Promise<string[]> {
+    const problems: string[] = [];
+    if (!isAbsolute(params.worktree) || !existsSync(params.worktree)) problems.push(`worktree ${params.worktree} is not an existing absolute path`);
+    if (!params.done.trim()) problems.push("done is empty");
+    else if (isAbsolute(params.worktree) && existsSync(params.worktree)) {
+      const base = await pi.exec("git", ["-C", params.worktree, "rev-parse", "--verify", `${params.base}^{commit}`], { timeout: 30_000 });
+      if (base.code !== 0) problems.push(`base ${params.base} is not a commit in ${params.worktree}`);
+    }
+    return problems;
+  }
 
   pi.on("before_agent_start", async (event) => {
     if (event.messageType === "user") {
@@ -337,6 +343,17 @@ export default function (pi: ExtensionAPI) {
       continue: true,
     };
   });
+}
+
+/** Parse a contract file: `Key:`/`Worktree:`/`Base:`/`Done:` lines, `---`, then the contract text. */
+function parseContractFile(content: string): Contract | undefined {
+  const cut = content.indexOf("\n---");
+  if (cut < 0) return undefined;
+  const header = content.slice(0, cut);
+  const text = content.slice(cut + 4).trim();
+  const field = (name: string) => header.match(new RegExp(`^${name}:\\s*(.+)$`, "m"))?.[1]?.trim() ?? "";
+  const contract: Contract = { key: field("Key"), worktree: field("Worktree"), base: field("Base"), done: field("Done"), text };
+  return contract.key && contract.worktree && contract.base && contract.done && text ? contract : undefined;
 }
 
 /**
