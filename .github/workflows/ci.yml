@@ -1,9 +1,9 @@
 name: CI
 
 # Cheap deterministic checks only: lint, package extension paths, the
-# permission-policy probes, and eval seed sanity (no model calls). The heavy
-# checks (scripts/check-package.sh, the other scripts/check-*.sh) stay manual
-# and run at release time via scripts/release.sh.
+# permission-policy config checks, and eval seed sanity (no model calls).
+# scripts/check-package.sh runs at release time via scripts/release.sh; the
+# other scripts/check-*.sh stay manual.
 
 on:
   pull_request:
@@ -44,7 +44,7 @@ jobs:
           '
       - name: Shell scripts
         run: shellcheck --severity=error scripts/*.sh evals/run.sh evals/tasks/*/setup.sh evals/tasks/*/check.sh ci/ai-review/*.sh
-      - name: Permission policy probes
+      - name: Permission policy config checks
         run: scripts/check-permission-policy.sh
       - name: Eval tasks fail on their seeds
         run: evals/run.sh --list
