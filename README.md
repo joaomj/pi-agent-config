@@ -58,6 +58,9 @@ My rules, prompt templates, skills, and extensions for the
   history, Proton Pass credentials, your own browser, and chat messages in
   your own voice. The [`/review`](prompts/review.md) prompt checks a change
   against its ticket when you ask for one ([`chat-prose`](skills/writing/chat-prose/SKILL.md)).
+  The [`/address-review`](prompts/address-review.md) prompt takes a review
+  comment URL, fixes its findings on the PR branch, commits and pushes, and
+  posts a comment answering any questions the review asked.
 
 The package does not change your providers, models, or MCP servers. It does
 write your permission policy: the [shipped rules](permissions/pi-permission-system.json)
