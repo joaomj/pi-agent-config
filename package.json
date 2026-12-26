@@ -40,5 +40,11 @@
       "node_modules/@ff-labs/pi-fff/src/index.ts",
       "extensions/detached-promotion.ts"
     ]
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@types/node": "22.20.8",
+    "jiti": "2.7.0",
+    "typescript": "5.9.3"
   }
 }

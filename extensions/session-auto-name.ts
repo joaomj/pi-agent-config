@@ -137,7 +137,7 @@ export default function (pi: ExtensionAPI) {
           { reasoning: "minimal", maxTokens: 200 },
         )
         .result();
-      const timeout = new Promise<undefined>((resolve) => setTimeout(resolve, TITLE_TIMEOUT_MS).unref());
+      const timeout = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), TITLE_TIMEOUT_MS).unref());
       const result = await Promise.race([call, timeout]);
       // Only a complete reply names the session: an error, an abort, or a
       // "length" truncation (a cut-off title) leaves it unnamed.

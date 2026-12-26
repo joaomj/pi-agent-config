@@ -1,0 +1,52 @@
+name: CI
+
+# Cheap deterministic checks only: lint, typecheck, package extension paths,
+# the permission-policy config checks, and eval seed sanity (no model calls).
+# scripts/check-package.sh runs at release time via scripts/release.sh; the
+# other scripts/check-*.sh stay manual.
+
+on:
+  pull_request:
+  push:
+    branches: ['main']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --include=dev --no-audit --no-fund
+      - name: Lint extensions
+        run: npx --yes oxlint@1.99.0 extensions/
+      - name: Typecheck extensions
+        run: ./node_modules/.bin/tsc --noEmit -p tsconfig.json
+      - name: Every extension path in package.json exists
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const missing = (pkg.pi?.extensions ?? [])
+              .filter((e) => !e.startsWith("-") && !fs.existsSync(e));
+            if (missing.length) { console.error("missing:", missing.join(", ")); process.exit(1); }
+            console.log("all extension paths exist");
+          '
+      - name: Shell scripts
+        run: shellcheck --severity=error scripts/*.sh evals/run.sh evals/tasks/*/setup.sh evals/tasks/*/check.sh ci/ai-review/*.sh
+      - name: Permission policy config checks
+        run: scripts/check-permission-policy.sh
+      - name: Eval tasks fail on their seeds
+        run: evals/run.sh --list

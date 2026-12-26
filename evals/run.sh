@@ -34,18 +34,21 @@ repeat="${REPEAT:-1}"
 list_tasks() { (cd "${tasks_dir}" && printf '%s\n' */ | sed 's:/$::'); }
 
 if [[ "${1:-}" == "--list" ]]; then
+  failures=0
   for task in $(list_tasks); do
     work="$(mktemp -d)"
     if ! (cd "${work}" && bash "${tasks_dir}/${task}/setup.sh" >/dev/null 2>&1); then
       echo "${task}: SETUP-FAIL (setup.sh exited non-zero; check.sh never ran)"
+      failures=$((failures + 1))
     elif (cd "${work}" && bash "${tasks_dir}/${task}/check.sh" >/dev/null 2>&1); then
       echo "${task}: FAIL (check passes on the seed; the task is already solved)"
+      failures=$((failures + 1))
     else
       echo "${task}: ok (check fails on the seed)"
     fi
     rm -rf "${work}"
   done
-  exit 0
+  exit "$failures"
 fi
 
 variant="${1:-full}"; shift || true
