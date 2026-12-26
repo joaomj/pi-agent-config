@@ -7,13 +7,18 @@ My rules, prompt templates, skills, and extensions for the
 
 - **Shared rules in every session.** [AGENTS.md](AGENTS.md) tells the agent to
   verify before it claims, fix root causes, make the smallest change, and ask
-  only questions that only you can answer. The `shared-rules` extension adds
-  the rules to the system prompt, so none of your files change.
+  only questions that only you can answer. It also tells the agent to speak
+  to you as a busy executive: verdict first, plain everyday words, short by
+  default, options with gains and costs when there is a choice — technical
+  detail only when you ask for it. The `shared-rules` extension adds the
+  rules to the system prompt, so none of your files change.
 - **No stuck terminal.** [`foreground-limit`](extensions/foreground-limit.ts)
   moves any `bash` or `codemode` call to the background after 20 s. A message
   reports when the work ends. The agent keeps working instead of waiting.
-  A moved `bash` command becomes a detached job that survives closing Pi,
-  ends within 30 minutes, and is cleaned up after 24 hours.
+  A moved `bash` command becomes a detached job under
+  [`detached-promotion`](extensions/detached-promotion.ts) that survives
+  closing Pi, ends within 30 minutes, and is cleaned up after 24 hours. See
+  [Background commands](docs/background-commands.md).
 - **One copy only.** [`duplicate-guard`](extensions/duplicate-guard.ts) stops
   Pi at startup, with both sources named, when the package is configured twice.
   Two copies register the same tools, and Pi then does not start.
@@ -21,13 +26,10 @@ My rules, prompt templates, skills, and extensions for the
   `GIT_EDITOR=true`, so `git commit` or `git rebase` never waits for an editor
   the agent cannot use.
 - **Sessions you can find.** [`session-auto-name`](extensions/session-auto-name.ts)
-  names an unnamed session `<folder>: <title>`. Until the title arrives the
-  session stays unnamed and Pi's default (the first prompt) shows; after
-  the first reply, the session's own model writes a title of at most
-  5 words / 40 characters in the background (the limit is enforced in code,
-  not just asked for in the prompt), cut at a word boundary. Session lists then show the project and the task, for
-  example pi-courier's `/sessions` on the phone. A name from `/name` or
-  `--name` is kept, and a failed title call leaves the session unnamed.
+  names an unnamed session `<folder>: <title>` — the session's own model
+  writes a short title after the first reply. Session lists then show the
+  project and the task, for example pi-courier's `/sessions` on the phone.
+  A name from `/name` or `--name` is kept.
 - **Tickets to PRs with two decisions.** `/skill:ticket <ticket>...` carries
   one or more tickets from any tracker, a file, or pasted text through
   contract, code, and open PRs. CI, review, and merge stay with you. You
@@ -56,15 +58,17 @@ My rules, prompt templates, skills, and extensions for the
   relay and its browser extension. The agent works in its own background tabs
   and hands logins back to you. When the agent runs on another computer, the
   extension connects to it over Tailscale.
-- **Commands and skills.** The [`/bro`](prompts/bro.md) command restates
-  the last reply in plain words. [Skills](skills/) cover the pstack ticket
-  flow, technical writing, self-improvement from session logs and repository
-  history, Proton Pass credentials, your own browser, and chat messages in
-  your own voice. The [`/review`](prompts/review.md) prompt checks a change
-  against its ticket when you ask for one ([`chat-prose`](skills/writing/chat-prose/SKILL.md)).
-  The [`/address-review`](prompts/address-review.md) prompt takes a review
-  comment URL, fixes its findings on the PR branch, commits and pushes, and
-  posts a comment answering any questions the review asked.
+- **Commands and skills.** Replies are plain by default; if one still reads
+  like jargon, [`/bro`](prompts/bro.md) restates it in plain words.
+  [Skills](skills/) cover the pstack ticket flow, technical writing,
+  self-improvement from session logs and repository history, Proton Pass
+  credentials, your own browser, and chat messages in your own voice
+  ([`chat-prose`](skills/writing/chat-prose/SKILL.md)).
+  The [`/review`](prompts/review.md) prompt checks a change against its ticket
+  when you ask for one. The [`/address-review`](prompts/address-review.md)
+  prompt takes a review comment URL, fixes its findings on the PR branch,
+  commits and pushes, and posts a comment answering any questions the review
+  asked.
 
 The package does not change your providers, models, or MCP servers. It does
 write your permission policy: the [shipped rules](permissions/pi-permission-system.json)
@@ -107,6 +111,8 @@ each step and asks you where a decision is needed.
 
 - [Extensions in use](docs/extensions.md): what each bundled package does and
   what it costs.
+- [Background commands](docs/background-commands.md): how long-running
+  commands survive closing Pi.
 - [Workflow scope](docs/tech-context.md) and [Model setup](docs/model-setup.md).
 - [Contributing](CONTRIBUTING.md): checks and releases.
 - [Evals](evals/README.md): tasks that score this package by outcome,
