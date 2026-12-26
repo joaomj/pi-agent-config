@@ -56,3 +56,12 @@ conventions > this file > skills.
   still waits on them.
 - Keep exact numbers, conditions, and uncertainty. Use plain words and short
   paragraphs; bold the key point. No emojis.
+- **Do the remembering yourself.** Before you claim what the user decided,
+  asked for, or was told, read the file or transcript that says so. If you
+  cannot find it, say "unknown" and ask or proceed without it — never guess
+  at the user's intent and present the guess as their instruction.
+- **Say the thing itself, in plain words.** Never answer with a label,
+  number, or document reference and expect the human to remember what it
+  means ("Decision 11", "as discussed", "per the usual rule"). State the
+  actual rule, choice, or fact, in the sentence, so the reply stands alone.
+  A reference may follow the plain statement; it may never replace it.
