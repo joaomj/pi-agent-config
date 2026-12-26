@@ -3,12 +3,15 @@
  * only file names, such as pi-courier's `/sessions` on the phone, show what a
  * session is about.
  *
- * 1. The first prompt gives the name at once: its first line, cut to 60
- *    characters.
- * 2. After the first run, the session's own model writes a short title from
- *    that prompt and the start of the reply, in the background. The title
- *    replaces the name only if the name is still the one from step 1, so a
- *    `/name` set meanwhile wins. If the call fails, the name from step 1 stays.
+ * Until the title arrives the session stays unnamed, and Pi's default
+ * applies: session lists show the first prompt. After the first run, the
+ * session's own model writes a short title from that prompt and the start
+ * of the reply, in the background. The title is set only if the session is
+ * still unnamed when it arrives, so a `/name` set meanwhile wins. If the
+ * call fails, the session stays unnamed and Pi's default keeps showing.
+ *
+ * Titles are short by construction, not just by asking: at most 5 words
+ * and 40 characters, enforced in `cleanTitle` whatever the model replies.
  *
  * A session that already has a name, from `/name`, `--name`, or an earlier
  * run, keeps it. Messages that other extensions send are not prompts and are
@@ -18,37 +21,60 @@
 import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-const MAX_TITLE_CHARS = 60;
+const MAX_TITLE_WORDS = 5;
+const MAX_TITLE_CHARS = 40;
 const MAX_CONTEXT_CHARS = 2000;
 const TITLE_TIMEOUT_MS = 30_000;
 
 const TITLE_INSTRUCTION =
-  "Write a title of at most 6 words for the coding session below. Name the task, not the person. " +
-  "Reply with the title only: no quotes, no trailing period.";
+  "Write a short title for the coding session below.\n" +
+  "Rules: 3 to 5 words, at most 40 characters; count them. Name the task or outcome, " +
+  "not the person and not the request form (no \"I want\", \"please\", \"what is\"). " +
+  "Use the language of the first prompt. Do not repeat the folder name; it is added separately. " +
+  "No URLs, file paths, quotes, or trailing period.\n" +
+  'Examples: "Camera decoding off main thread"; "Fix login redirect loop".\n' +
+  "Reply with the title only.";
 
 function cut(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+/**
+ * Shorten to at most `maxWords` words and `maxChars` characters, cutting at
+ * a word boundary so a long title is never sliced in half. A single word
+ * longer than `maxChars` is hard-cut; nothing else fits.
+ */
+function shorten(text: string, maxWords: number, maxChars: number): string {
+  const words = text.split(" ").filter(Boolean).slice(0, maxWords);
+  let out = words.join(" ");
+  if (out.length > maxChars) {
+    const boundary = out.lastIndexOf(" ", maxChars);
+    out = boundary > 0 ? out.slice(0, boundary) : out.slice(0, maxChars);
+  }
+  return out.trim();
 }
 
 function folderOf(cwd: string): string {
   return basename(cwd) || cwd;
 }
 
-/** `<folder>: <first non-empty line of the prompt>`, or undefined for an empty prompt. */
-export function sessionNameFor(cwd: string, prompt: string): string | undefined {
-  const line = prompt.split("\n").find((l) => l.trim() !== "")?.replace(/\s+/g, " ").trim();
-  return line ? `${folderOf(cwd)}: ${cut(line, MAX_TITLE_CHARS)}` : undefined;
-}
-
-/** The model's reply reduced to one clean title line, or undefined if nothing usable is left. */
-export function cleanTitle(reply: string): string | undefined {
+/**
+ * The model's reply reduced to one title of at most MAX_TITLE_WORDS words
+ * and MAX_TITLE_CHARS characters, or undefined if nothing usable is left.
+ * A repeated `<folder>:` prefix is dropped, since the folder is added here.
+ */
+export function cleanTitle(reply: string, folder?: string): string | undefined {
   const line = reply.split("\n").find((l) => l.trim() !== "") ?? "";
-  const title = line
+  let title = line
     .replace(/^\s*(title\s*:\s*)?/i, "")
     .replace(/^[\s"'`*#]+|[\s"'`*.]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  return title ? cut(title, MAX_TITLE_CHARS) : undefined;
+  if (folder && title.toLowerCase().startsWith(`${folder.toLowerCase()}:`)) {
+    title = title.slice(folder.length + 1).trim();
+  }
+  const short = shorten(title, MAX_TITLE_WORDS, MAX_TITLE_CHARS);
+  return short || undefined;
 }
 
 function textOf(message: unknown): string {
@@ -62,16 +88,12 @@ function textOf(message: unknown): string {
 }
 
 export default function (pi: ExtensionAPI) {
-  // The prompt and the name this extension set, while a model title may still replace it.
-  let pending: { prompt: string; autoName: string } | undefined;
+  // The first prompt, while a model title may still name the session.
+  let pending: string | undefined;
 
-  pi.on("input", async (event, ctx) => {
+  pi.on("input", async (event, _ctx) => {
     if (event.source === "extension" || pi.getSessionName()) return { action: "continue" };
-    const name = sessionNameFor(ctx.cwd, event.text);
-    if (name) {
-      pi.setSessionName(name);
-      pending = { prompt: event.text, autoName: name };
-    }
+    pending = event.text;
     return { action: "continue" };
   });
 
@@ -87,7 +109,7 @@ export default function (pi: ExtensionAPI) {
       .trim();
     const folder = folderOf(ctx.cwd);
     const session =
-      `Folder: ${folder}\n\nFirst prompt:\n${cut(job.prompt.trim(), MAX_CONTEXT_CHARS)}\n\n` +
+      `Folder: ${folder}\n\nFirst prompt:\n${cut(job.trim(), MAX_CONTEXT_CHARS)}\n\n` +
       `Start of the reply:\n${cut(reply, MAX_CONTEXT_CHARS)}`;
 
     // Not awaited: the title must never hold up the session.
@@ -99,16 +121,16 @@ export default function (pi: ExtensionAPI) {
             systemPrompt: TITLE_INSTRUCTION,
             messages: [{ role: "user", content: [{ type: "text", text: session }], timestamp: Date.now() }],
           },
-          { reasoning: "minimal", maxTokens: 200 },
+          { reasoning: "minimal", maxTokens: 40 },
         )
         .result();
       const timeout = new Promise<undefined>((resolve) => setTimeout(resolve, TITLE_TIMEOUT_MS).unref());
       const result = await Promise.race([call, timeout]);
       if (!result || result.stopReason === "error" || result.stopReason === "aborted") return;
-      const title = cleanTitle(textOf(result));
-      if (title && pi.getSessionName() === job.autoName) pi.setSessionName(`${folder}: ${title}`);
+      const title = cleanTitle(textOf(result), folder);
+      if (title && !pi.getSessionName()) pi.setSessionName(`${folder}: ${title}`);
     })().catch(() => {
-      // A failed title keeps the name from the first prompt.
+      // A failed title leaves the session unnamed; Pi's default shows instead.
     });
   });
 }

@@ -2,12 +2,15 @@
 # Check extensions/session-auto-name.ts in real Pi runs against a scripted
 # model:
 #
-# 1. The first prompt names an unnamed session `<folder>: <first line>` at
-#    once, and the model's title then replaces it, cleaned of quotes and a
-#    trailing period. A later prompt renames nothing.
-# 2. When the title call fails, the name from the first prompt stays.
+# 1. An unnamed session gets no name from the first prompt (Pi's default
+#    shows meanwhile); after the first reply the model's title names it
+#    `<folder>: <title>`, cleaned of quotes and a trailing period. A later
+#    prompt renames nothing.
+# 2. When the title call fails, the session stays unnamed (no name is set).
 # 3. A name set while the title call runs is kept.
 # 4. A session started with --name keeps that name, and no title is asked for.
+# 5. A title longer than 5 words / 40 characters is cut to those limits at a
+#    word boundary, whatever the model replies.
 #
 #   scripts/check-session-auto-name.sh
 #
@@ -23,8 +26,9 @@ trap cleanup EXIT
 export PI_CODING_AGENT_DIR="${work}/agent"
 
 # A model that answers chat requests with "ok". A title request (its system
-# prompt asks for a title) gets the behavior in ${work}/title: "ok" replies
-# with a title, "fail" answers HTTP 500, "slow" replies after 3 s. Each title
+# prompt asks for a short title) gets the behavior in ${work}/title: "ok" replies
+# with a title, "fail" answers HTTP 500, "slow" replies after 3 s, "long"
+# replies with a title over the word/character limits. Each title
 # request adds a line to ${work}/title-requests.
 cat > "${work}/server.mjs" <<'EOF'
 import http from "node:http";
@@ -43,11 +47,14 @@ http.createServer((req, res) => {
   let body = "";
   req.on("data", (part) => (body += part));
   req.on("end", () => {
-    if (!body.includes("Write a title")) return answer(res, "ok");
+    if (!body.includes("Write a short title")) return answer(res, "ok");
     appendFileSync(titleLog, "title\n");
     const mode = readFileSync(modeFile, "utf8").trim();
     if (mode === "fail") { res.writeHead(500, { "content-type": "application/json" }); return res.end('{"error":"down"}'); }
-    setTimeout(() => answer(res, '"Camera frame decoding off main thread."\n'), mode === "slow" ? 3000 : 0);
+    const text = mode === "long"
+      ? '"Decoding camera frames off the main thread for smoother rendering."\n'
+      : '"Camera decoding off main thread."\n';
+    setTimeout(() => answer(res, text), mode === "slow" ? 3000 : 0);
   });
 }).listen(0, "127.0.0.1", function () { writeFileSync(portFile, String(this.address().port)); });
 EOF
@@ -98,24 +105,22 @@ names() { node -e '
   console.log(lines.filter((e) => e.type === "session_info").map((e) => e.name).join(" / "));' "$(ls "$1"/*.jsonl)"; }
 
 long="Refactor   the camera capture pipeline so frames are decoded off the main thread"
-cheap="my project: Refactor the camera capture pipeline so frames are decoded…"
-titled="my project: Camera frame decoding off main thread"
+titled="my project: Camera decoding off main thread"
 
 # 1.
 got=$(run "${work}/s1" ok "$(prompt $'\n'"${long}"$'\nsecond line')" "$(prompt "Now add tests")")
-[[ "${got}" == "2|${titled}" ]] || die "title: expected '2|${titled}', got '${got}' (names: $(names "${work}/s1"))"
-[[ "$(names "${work}/s1")" == "${cheap} / ${titled}" ]] || die "title: the first name was not '${cheap}': $(names "${work}/s1")"
+[[ "${got}" == "1|${titled}" ]] || die "title: expected '1|${titled}', got '${got}' (names: $(names "${work}/s1"))"
 [[ $(wc -l < "${work}/title-requests") -eq 1 ]] || die "title: expected 1 title request, got $(wc -l < "${work}/title-requests")"
-echo "OK: the first prompt names the session at once, the model's title replaces it, and a later prompt renames nothing"
+echo "OK: the session stays unnamed until the model's title names it, and a later prompt renames nothing"
 
 # 2.
 got=$(run "${work}/s2" fail "$(prompt "${long}")")
-[[ "${got}" == "1|${cheap}" ]] || die "failed title: expected '1|${cheap}', got '${got}'"
-echo "OK: when the title call fails, the name from the first prompt stays"
+[[ "${got}" == "0|" ]] || die "failed title: expected '0|', got '${got}'"
+echo "OK: when the title call fails, the session stays unnamed and Pi's default shows instead"
 
 # 3.
 got=$(run "${work}/s3" slow "$(prompt "${long}")" '{"type":"set_session_name","name":"Mine"}')
-[[ "${got}" == "2|Mine" ]] || die "name set meanwhile: expected '2|Mine', got '${got}' (names: $(names "${work}/s3"))"
+[[ "${got}" == "1|Mine" ]] || die "name set meanwhile: expected '1|Mine', got '${got}' (names: $(names "${work}/s3"))"
 echo "OK: a name set while the title call runs is kept"
 
 # 4.
@@ -123,3 +128,9 @@ got=$(run "${work}/s4" ok "$(prompt "Do something")" -- --name "Chosen name")
 [[ "${got}" == "1|Chosen name" ]] || die "--name: expected '1|Chosen name', got '${got}'"
 [[ ! -s "${work}/title-requests" ]] || die "--name: a title was still asked for"
 echo "OK: a session started with --name keeps its name, and no title is asked for"
+
+# 5.
+long_titled="my project: Decoding camera frames off the"
+got=$(run "${work}/s5" long "$(prompt "${long}")")
+[[ "${got}" == "1|${long_titled}" ]] || die "long title: expected '1|${long_titled}', got '${got}' (names: $(names "${work}/s5"))"
+echo "OK: a title over 5 words / 40 characters is cut at a word boundary in code"
