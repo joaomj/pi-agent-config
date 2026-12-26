@@ -83,16 +83,6 @@ const COMPLETION_TEXT =
   "Its completion is reported automatically and starts your next turn: if nothing else is left to do, " +
   "end your turn now instead of sleeping or polling.";
 const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "detached-runner.mjs");
-const DEADLINE_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "deadline.mjs");
-
-function quote(text: string): string {
-  return `'${text.replace(/'/g, `'\\''`)}'`;
-}
-
-/** Wraps `command` so it stops after `timeout` seconds, as the `timeout` parameter would. */
-function withDeadline(command: string, timeout: number): string {
-  return `${quote(process.execPath)} ${quote(DEADLINE_SCRIPT)} ${timeout} ${quote(command)}`;
-}
 
 // What the agent reads of a command's output: no ANSI escape codes and no
 // control characters but newline and tab, mirroring the pipeline Pi applies
@@ -393,8 +383,17 @@ export default function (pi: ExtensionAPI) {
         continue;
       }
       const pgid = status.pgid ?? status.pid;
-      if (status.pid && !alive(status.pid) && (pgid === undefined || pgid === null || !alive(-pgid))) {
-        writeStatus(entry.dir, { ...status, state: "failed", reason: "runner lost", exitCode: null, endedAt: now });
+      const runnerGone =
+        status.pid && !alive(status.pid) && (pgid === undefined || pgid === null || !alive(-pgid));
+      // A pid still null past the startup grace means the runner died
+      // before it could record itself; retire it the same way.
+      const neverStarted =
+        !status.pid && status.startedAt !== undefined && now - status.startedAt > 60_000;
+      if (runnerGone || neverStarted) {
+        // Re-read before writing: the job may have finished since listJobs().
+        const fresh = readStatus(entry.dir);
+        if (fresh !== undefined && !isTerminal(fresh))
+          writeStatus(entry.dir, { ...fresh, state: "failed", reason: "runner lost", exitCode: null, endedAt: now });
         continue;
       }
       running.push(entry);
@@ -492,12 +491,20 @@ export default function (pi: ExtensionAPI) {
     }
     child.on("error", () => {});
     child.unref();
+    // Record the pid ourselves: job_kill may run before the runner starts
+    // up and writes it, and must not see pid: null.
+    try {
+      const pending = readStatus(dir);
+      if (pending !== undefined)
+        writeStatus(dir, { ...pending, pid: child.pid as number, pgid: child.pid as number });
+    } catch {}
     return { id, dir, logPath, pid: child.pid as number, startedAt, deadlineAt };
   }
 
   /** What one foreground call leaves behind when it promotes to a job. */
   type Run = {
     job?: Spawned;
+    deadlineSec?: number;
     waitFor?: string;
     matched?: boolean;
     by?: "timer" | "shortcut" | "waitFor";
@@ -512,7 +519,7 @@ export default function (pi: ExtensionAPI) {
       ) => {
         const { onData, signal, timeout, env } = options;
         if (signal?.aborted) throw new Error("aborted");
-        const spawned = await spawnJob(command, cwd, env, deadlineSeconds());
+        const spawned = await spawnJob(command, cwd, env, run.deadlineSec ?? deadlineSeconds());
         const { dir, logPath, pid } = spawned;
 
         let logReadFd = openSync(logPath, "r");
@@ -540,6 +547,7 @@ export default function (pi: ExtensionAPI) {
 
         return await new Promise<{ exitCode: number | null }>((resolvePromise, rejectPromise) => {
           let done = false;
+          let killing = false;
           let terminalStatus: JobStatus | undefined;
           let promoting = false;
           let lateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -562,6 +570,13 @@ export default function (pi: ExtensionAPI) {
             settle();
           };
           const killAndClean = async (error: Error) => {
+            // Stop promotion and polling first: the awaits below must not let
+            // promote() resolve this call as a live job while it is dying.
+            if (killing) return;
+            killing = true;
+            clearTimeout(promoteTimer);
+            clearTimeout(timeoutTimer);
+            clearInterval(poll);
             signalGroup(pid, "SIGTERM");
             if (!(await waitGroupGone(pid, 1000))) {
               signalGroup(pid, "SIGKILL");
@@ -575,7 +590,7 @@ export default function (pi: ExtensionAPI) {
             void killAndClean(new Error("aborted"));
           }
           function check() {
-            if (done) return;
+            if (done || killing) return;
             pump();
             const status = readStatus(dir);
             if (status !== undefined && isTerminal(status)) {
@@ -595,9 +610,9 @@ export default function (pi: ExtensionAPI) {
             }
           }
           function promote(by: "timer" | "shortcut" | "waitFor" = "timer") {
-            if (done) return;
+            if (done || killing) return;
             check();
-            if (done || terminalStatus !== undefined) return;
+            if (done || killing || terminalStatus !== undefined) return;
             pump();
             collect();
             run.job = spawned;
@@ -615,17 +630,15 @@ export default function (pi: ExtensionAPI) {
     } satisfies BashOperations;
   }
 
-  // The limit-rewriting foreground-limit used to do for bash (a long `timeout`
-  // moved into the command, `:;` before a leading `sleep`) now lives here,
-  // with the tool it applies to. Permission checks already ran on the
-  // original command (this extension loads last).
+  // The `:;` before a leading `sleep` that foreground-limit used to add now
+  // lives here, with the tool it applies to. A `timeout` longer than the
+  // limit is not rewritten into the command any more: the foreground call
+  // passes it to spawnJob as the job deadline (capped), so the command
+  // stays in the runner's process group and job_kill reaches all of it.
   pi.on("tool_call", (event) => {
     const input = event.input as Record<string, unknown>;
     if (event.toolName !== "bash" || typeof input.command !== "string" || input.background) return;
-    if (typeof input.timeout === "number" && input.timeout > limitMs() / 1000) {
-      input.command = withDeadline(input.command, input.timeout);
-      delete input.timeout;
-    } else if (/^\s*sleep(\s|$)/.test(input.command)) {
+    if (/^\s*sleep(\s|$)/.test(input.command)) {
       input.command = `:; ${input.command}`;
     }
   });
@@ -663,7 +676,7 @@ export default function (pi: ExtensionAPI) {
       waitFor: Type.Optional(
         Type.String({
           description:
-            'Text to wait for in the output, such as "listening on" for a server. When it appears the call returns the output so far and the command keeps running as a detached job. A `timeout` then limits the call, not the job.',
+            'Text to wait for in the output, such as "listening on" for a server. When it appears the call returns the output so far and the command keeps running as a detached job. A `timeout` longer than the foreground limit ends the job at that timeout (capped at the fixed job deadline); a shorter timeout limits only the call.',
         }),
       ),
       background: Type.Optional(
@@ -705,7 +718,12 @@ export default function (pi: ExtensionAPI) {
         };
       }
 
-      const run: Run = { waitFor: params.waitFor, matched: false };
+      const run: Run = {
+        waitFor: params.waitFor,
+        matched: false,
+        // A longer timeout becomes the job's deadline, as with background:true.
+        deadlineSec: params.timeout !== undefined ? Math.min(params.timeout, deadlineSeconds()) : undefined,
+      };
       const delegate = createBashToolDefinition(ctx.cwd, { operations: operations(run) });
       let result: any;
       try {
@@ -810,6 +828,16 @@ export default function (pi: ExtensionAPI) {
       filter: Type.Optional(Type.String({ description: "Regex; return only matching lines of the output read" })),
     }),
     async execute(_toolCallId, params: any) {
+      // Validate the filter before touching the read offset, so a bad regex
+      // does not silently swallow unread output.
+      let regex: RegExp | undefined;
+      if (params.filter !== undefined) {
+        try {
+          regex = new RegExp(params.filter);
+        } catch (error) {
+          throw new Error(`job_output: invalid filter regex: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
       const entry = resolveJob(params.id);
       const logPath = join(entry.dir, "log");
       let size = 0;
@@ -818,27 +846,25 @@ export default function (pi: ExtensionAPI) {
       } catch {}
       let from = params.latest ? Math.max(0, size - 65536) : (offsets.get(entry.id) ?? 0);
       if (from > size) from = size;
+      // Cap each read: logs are uncapped while a job runs, and one call must
+      // not allocate the whole log or dump it into the model context.
+      const want = Math.min(size - from, 65536);
       let data = "";
-      if (size > from) {
+      let read = 0;
+      if (want > 0) {
         const fd = openSync(logPath, "r");
         try {
-          const buf = Buffer.alloc(size - from);
-          readSync(fd, buf, 0, buf.length, from);
-          data = buf.toString("utf8");
+          const buf = Buffer.alloc(want);
+          read = readSync(fd, buf, 0, want, from);
+          data = buf.subarray(0, read).toString("utf8");
         } finally {
           closeSync(fd);
         }
       }
-      offsets.set(entry.id, size);
-      let truncated = false;
-      if (params.latest && from > 0) truncated = true;
-      if (params.filter !== undefined) {
-        let regex: RegExp;
-        try {
-          regex = new RegExp(params.filter);
-        } catch (error) {
-          throw new Error(`job_output: invalid filter regex: ${error instanceof Error ? error.message : String(error)}`);
-        }
+      offsets.set(entry.id, from + read);
+      const unreadBytes = size - (from + read);
+      const truncated = unreadBytes > 0 || (params.latest === true && from > 0);
+      if (regex !== undefined) {
         data = data.split("\n").filter((line) => regex.test(line)).join("\n");
       }
       const status = entry.status;
@@ -848,9 +874,11 @@ export default function (pi: ExtensionAPI) {
         (status?.exitCode !== undefined && status?.exitCode !== null ? ` exit=${status.exitCode}` : "") +
         (status?.reason ? ` reason=${status.reason}` : "") +
         `\nLog: ${logPath}\n`;
+      const more =
+        unreadBytes > 0 ? `\n[${unreadBytes} more bytes unread; call job_output again for the next chunk]` : "";
       return {
-        content: [{ type: "text" as const, text: header + (data || "(no new output)") }],
-        details: { state, exitCode: status?.exitCode ?? null, unreadBytes: 0, truncated },
+        content: [{ type: "text" as const, text: header + (data || "(no new output)") + more }],
+        details: { state, exitCode: status?.exitCode ?? null, unreadBytes, truncated },
       };
     },
   });
@@ -889,6 +917,8 @@ export default function (pi: ExtensionAPI) {
       if (watch !== undefined) watch.suppress = true;
       const killed = await killJobGroup(status);
       if (!killed) {
+        // The job is still running; its completion must be reported after all.
+        if (watch !== undefined) watch.suppress = false;
         return {
           content: [
             {
@@ -899,6 +929,13 @@ export default function (pi: ExtensionAPI) {
           details: {},
         };
       }
+      // A SIGKILLed runner cannot write its terminal status; record it here
+      // so job_tasks does not keep showing the job as running.
+      try {
+        const fresh = readStatus(entry.dir);
+        if (fresh !== undefined && !isTerminal(fresh))
+          writeStatus(entry.dir, { ...fresh, state: "killed", endedAt: Date.now(), exitCode: null });
+      } catch {}
       return { content: [{ type: "text" as const, text: `Stopped job ${entry.id}.` }], details: {} };
     },
   });

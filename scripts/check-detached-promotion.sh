@@ -9,13 +9,16 @@
 # 2. The job survives Pi exiting: closed stdin ends Pi, and the job still
 #    finishes afterwards, with its output in the log.
 # 3. The runner enforces the hard deadline: a promoted `sleep 30` ends at
-#    the deadline with state "failed" and reason "deadline".
+#    the deadline with state "failed" and reason "deadline", including a
+#    command that ignores SIGTERM (the SIGKILL escalation must still fire).
 # 4. job_kill stops a promoted job; its remaining output never appears.
 # 5. A job finished over 24 h ago is pruned at session start, and a job
 #    still running from an earlier session is adopted with a notice.
 # 6. `background: true` starts a job at once and reports its completion.
 # 7. `waitFor` returns when the text appears and the job keeps running; a
 #    command that ends without the text says it never appeared.
+# 8. `job_output` caps each read, and an invalid `filter` regex does not
+#    advance the read offset.
 #   scripts/check-detached-promotion.sh
 #
 # Uses a scratch Pi directory and state home; your own configuration is not
@@ -155,10 +158,22 @@ grep -q '"reason":"deadline"' "${state_root}/${id3}/status.json" \
 grep -q 'SHOULD_NOT_PRINT' "${state_root}/${id3}/log" && die "deadline: the command ran past its deadline"
 echo "OK: the runner enforces the hard deadline on a promoted job"
 
-# 4. job_kill stops a promoted job. The session stays open on a fifo; once
-# the promotion hands back the job id, the scenario's next step is rewritten
-# to kill that id (the server re-reads the scenario on every request).
-printf '%s' '[{"tool":"bash","args":{"command":"sleep 30; echo NEVER_KILLED"}},{"text":"Waiting."}]' \
+# 3b. A command that ignores SIGTERM still ends: deadline SIGTERM, then the
+# runner's SIGKILL grace expires and the group is killed.
+run '[{"tool":"bash","args":{"command":"trap \"\" TERM; echo STARTED; for i in $(seq 30); do sleep 1; done; echo SHOULD_NOT_PRINT"}},{"text":"Waiting."},{"text":"Done."}]'
+id3b="$(job_id_of 2)"
+[[ -n "${id3b}" ]] || die "deadline-trap: the call did not return a detached job"
+wait_terminal "${id3b}" 20 || die "deadline-trap: a SIGTERM-ignoring job never terminated (SIGKILL escalation missing)"
+[[ "$(status_of "$id3b")" == "failed" ]] || die "deadline-trap: status is $(status_of "$id3b"), expected failed"
+grep -q 'SHOULD_NOT_PRINT' "${state_root}/${id3b}/log" && die "deadline-trap: the command ran past its deadline"
+echo "OK: a SIGTERM-ignoring job still ends at the deadline"
+
+# 4. job_kill stops a promoted job, including a command called with a long
+# `timeout` that ignores SIGTERM: no process may survive as an orphan. The
+# session stays open on a fifo; once the promotion hands back the job id,
+# the scenario's next step is rewritten to kill that id (the server
+# re-reads the scenario on every request).
+printf '%s' '[{"tool":"bash","args":{"command":"trap \"\" TERM; echo $$ > orphan.pid; for i in $(seq 30); do sleep 1; done; echo NEVER_KILLED","timeout":60}},{"text":"Waiting."}]' \
   > "${work}/scenario.json"
 : > "${work}/requests.jsonl"
 mkfifo "${work}/in4"
@@ -180,8 +195,8 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 [[ -n "${id4}" ]] || die "job_kill: no job was spawned"
-printf '[{"tool":"bash","args":{"command":"sleep 30; echo NEVER_KILLED"}},{"tool":"job_kill","args":{"id":"%s"}},{"text":"Stopped."}]' "${id4}" \
-  > "${work}/scenario.json"
+printf '%s' '[{"tool":"bash","args":{"command":"trap \"\" TERM; echo $$ > orphan.pid; for i in $(seq 30); do sleep 1; done; echo NEVER_KILLED","timeout":60}},{"tool":"job_kill","args":{"id":"__JOBID__"}},{"text":"Stopped."}]' \
+  | sed "s/__JOBID__/${id4}/" > "${work}/scenario.json"
 for _ in $(seq 150); do [[ $(wc -l < "${work}/requests.jsonl") -ge 3 ]] && break; sleep 0.1; done
 [[ $(wc -l < "${work}/requests.jsonl") -ge 3 ]] || { cat "${work}/run4.log" >&2; die "job_kill: the kill call never reached the model"; }
 nth 3 | grep -q "Stopped job ${id4}" || die "job_kill: the kill did not report"
@@ -189,6 +204,9 @@ exec 3>&-
 wait "${pi_pid}" 2>/dev/null || true
 wait_terminal "${id4}" 10 || die "job_kill: the job never terminated"
 grep -q 'NEVER_KILLED' "${state_root}/${id4}/log" && die "job_kill: the command finished despite the kill"
+orphan_pid="$(cat "${work}/orphan.pid")"
+for _ in $(seq 30); do kill -0 "${orphan_pid}" 2>/dev/null || break; sleep 0.1; done
+kill -0 "${orphan_pid}" 2>/dev/null && die "job_kill: the SIGTERM-ignoring command survived as an orphan"
 echo "OK: job_kill stops a promoted job"
 
 # 5. Session-start collection: prune a job finished over 24 h ago, and adopt
@@ -238,3 +256,16 @@ run '[{"tool":"bash","args":{"command":"echo quick","waitFor":"never-there-zzz"}
 nth 2 | grep -q 'never-there-zzz' && nth 2 | grep -qi 'never' \
   || { nth 2 | head -c 2000 >&2; die "waitFor-never: the result does not say the text never appeared"; }
 echo "OK: waitFor returns when its text appears and says so when it never does"
+
+# 8. job_output: an invalid filter throws without consuming output, and a
+#    large log comes back in capped chunks.
+run '[{"tool":"bash","args":{"command":"seq 1 20000","background":true}},{"text":"Started."}]'
+id8="$(job_id_of 2)"
+[[ -n "${id8}" ]] || die "job_output: the background call named no job"
+run "[{\"tool\":\"job_output\",\"args\":{\"id\":\"${id8}\",\"filter\":\"[\"}},{\"tool\":\"job_output\",\"args\":{\"id\":\"${id8}\"}},{\"tool\":\"job_output\",\"args\":{\"id\":\"${id8}\"}},{\"text\":\"Done.\"}]"
+[[ ${requests} -eq 4 ]] || die "job_output: expected 4 model requests, got ${requests}"
+nth 2 | grep -qi 'invalid filter regex' || die "job_output: an invalid filter was not reported"
+nth 3 | grep -qF '1\\n2\\n3\\n4\\n5\\n' || die "job_output: output after the bad filter does not start at the beginning"
+nth 3 | grep -q '19999' && die "job_output: the first read returned more than one capped chunk"
+nth 4 | grep -q '19999' || die "job_output: the second read did not reach the end of the log"
+echo "OK: job_output caps reads and a bad filter consumes nothing"

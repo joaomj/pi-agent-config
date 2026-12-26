@@ -57,11 +57,27 @@ function signalGroup(sig) {
   }
 }
 
+let stopping = false;
 function stop(why) {
+  // Once only: signalGroup targets our own process group, so the SIGTERM
+  // below comes back to this listener. Re-running would keep resetting
+  // killTimer and the SIGKILL escalation would never fire.
+  if (stopping) return;
+  stopping = true;
   if (reason === null) reason = why;
   signalGroup("SIGTERM");
   clearTimeout(killTimer);
-  killTimer = setTimeout(() => signalGroup("SIGKILL"), 5000);
+  killTimer = setTimeout(() => {
+    // The SIGKILL below also kills this runner (same group), so record the
+    // terminal state first; nobody else can write it afterwards.
+    writeStatus({
+      state: reason === "killed" ? "killed" : "failed",
+      reason: reason === "deadline" ? "deadline" : reason,
+      exitCode: null,
+      endedAt: Date.now(),
+    });
+    signalGroup("SIGKILL");
+  }, 5000);
 }
 
 const deadlineTimer = setTimeout(() => stop("deadline"), deadlineSeconds * 1000);

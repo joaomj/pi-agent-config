@@ -49,16 +49,17 @@ outside this machinery, for example under tmux at the operator's explicit
 request. A job that starts its own session with `setsid` escapes the
 deadline kill; its status file names the main pid.
 
-`detached-promotion` moves a `timeout` longer than the limit into the
-command (`node extensions/deadline.mjs N ...`) and removes the parameter,
-and it puts `:;` before a leading `sleep`, so those calls also move at the
-limit. The command still ends at its deadline. This also covers `waitFor`
+A `timeout` longer than the limit becomes the job's deadline (capped at
+the fixed 30 minutes), so the command still ends at its timeout after
+moving to a job; `detached-promotion` also puts `:;` before a leading
+`sleep`, so those calls move at the limit too. This also covers `waitFor`
 with a `timeout`.
 
 ## Reading and stopping detached jobs
 
-- `job_output <id>` reads new output since the last call (`latest: true`
-  jumps to the newest, `filter` keeps matching lines).
+- `job_output <id>` reads new output since the last call, at most 64 KiB
+  per call (`latest: true` jumps to the newest chunk, `filter` keeps
+  matching lines).
 - `job_tasks` lists this and earlier sessions' detached jobs.
 - `job_kill <id>` stops a job. No completion message follows; its log stays
   readable for 24 hours.
