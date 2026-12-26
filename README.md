@@ -12,6 +12,8 @@ My rules, prompt templates, skills, and extensions for the
 - **No stuck terminal.** [`foreground-limit`](extensions/foreground-limit.ts)
   moves any `bash` or `codemode` call to the background after 20 s. A message
   reports when the work ends. The agent keeps working instead of waiting.
+  A moved `bash` command becomes a detached job that survives closing Pi,
+  ends within 30 minutes, and is cleaned up after 24 hours.
 - **One copy only.** [`duplicate-guard`](extensions/duplicate-guard.ts) stops
   Pi at startup, with both sources named, when the package is configured twice.
   Two copies register the same tools, and Pi then does not start.

@@ -75,7 +75,9 @@ them.
    Each use is logged with the command that needed it.
 4. Revoke with `pass-cli agent delete pi-agent`.
 
-The operator's [pass-cli reference](../../../docs/proton-pass/commands.md),
-[SSH agent setup](../../../docs/proton-pass/ssh-agent.md), and
-[troubleshooting](../../../docs/proton-pass/troubleshooting.md) are in the
-package's `docs/` directory.
+For command details, run `pass-cli <command> --help` on the installed CLI
+(it is authoritative) or see the upstream docs at
+<https://protonpass.github.io/pass-cli/>; SSH-agent setup is at
+<https://protonpass.github.io/pass-cli/commands/ssh-agent/>. Operator
+[troubleshooting notes](../../../docs/proton-pass/troubleshooting.md) are in
+the package's `docs/` directory.

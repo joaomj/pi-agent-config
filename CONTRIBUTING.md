@@ -2,10 +2,13 @@
 
 ## Check a change
 
-`scripts/check-package.sh [commit]` installs a commit into a scratch Pi
-directory with `pi install git:...`. It checks that every bundled tool
-registers, that no extension fails to load, and that the shared rules reach the
-model request once. It does not read or change your own Pi configuration.
+`scripts/check-package.sh [--release] [commit]` installs a commit into a
+scratch Pi directory with `pi install git:...`. It checks that every bundled
+tool registers, that no extension fails to load, and that the shared rules
+reach the model request once. `--release` (used by `release.sh`) also runs
+the permission probes, the pinned browse-version check, the duplicate-guard
+check, and skill-frontmatter validation. It does not read or change your own
+Pi configuration.
 
 Run it after any change to `package.json` or `extensions/`.
 
@@ -18,7 +21,7 @@ runs them live and costs real tokens. See [evals/README.md](evals/README.md).
 1. Edit `dependencies` in `package.json`.
 2. Confirm that the package entry file still matches its path in
    `pi.extensions`.
-3. Run `scripts/check-package.sh`.
+3. Run `scripts/check-package.sh --release`.
 
 ## Release
 
