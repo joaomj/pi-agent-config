@@ -101,7 +101,10 @@ through `scripts/browse`, which turns off browse's automatic updates so the
 pinned version stays, and adds the rules for using the user's accounts and the
 steps to pair a browser on this computer or over Tailscale. It needs Node.js 22
 or later and a Chromium-based browser. It adds no tools, so it costs nothing
-until a task loads the skill.
+until a task loads the skill. An optional local MCP entry
+(`browse mcp` through the same wrapper) is documented in the
+[user-browser skill](../skills/tooling/user-browser/SKILL.md#the-same-browser-over-mcp-optional-local-config);
+it is local config, not part of this package.
 
 ## Evaluated and not installed
 

@@ -4,7 +4,7 @@
 # known fake values:
 #
 # 1. A placeholder reaches the command as the value, unquoted, in single quotes,
-#    and in double quotes, while foreground-limit and pi-bg-bash also handle the
+#    and in double quotes, while foreground-limit and detached-promotion also handle the
 #    call; the model sees only the concealed form, never the value.
 # 2. A direct `pass-cli item list` is refused; `pass-cli info` runs.
 # 3. A placeholder in single quotes after an apostrophe in a `#` comment still

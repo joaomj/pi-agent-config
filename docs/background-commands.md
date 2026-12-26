@@ -90,7 +90,7 @@ bash jobs.
 
 ## Other ways to move a command
 
-- The model can call `bash` with `background: true` to start a session task at once.
+- The model can call `bash` with `background: true` to start a detached job at once.
 - The model can call `bash` with `waitFor: "<text>"` to return when that text appears in the output, for example when a server is ready.
 - `ctrl+shift+b` moves the running foreground command to the background.
 - `/jobs` lists detached jobs.
