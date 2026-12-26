@@ -2,6 +2,33 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.17.0] - 2026-12-26
+
+### Changed
+
+- README: exec-style shared rules, detached-promotion, trimmed sessions bullet
+- AGENTS: give the files rule a number — under ~200 words, everyday equivalents
+- evals: add plain-report task (short, plain, verdict-first report)
+- AGENTS: speak to a busy exec — verdict first, plain words, options with trade-offs
+- deps: bump pi-fff, browse, typescript, and @types/node
+- AGENTS: read the source before claiming; say the thing itself in plain words
+- ci: track lockfile for reproducible typecheck; fix detached-promotion typing
+- ci: pin devDependencies exactly (no lockfile tracked)
+- ci: typecheck extensions under strict tsc
+- review: keep concurrency at job level; fix CI check descriptions
+- policy: unified PR review, no release gate, no CodeQL, shellcheck in CI
+- Address review 6516651092: runner SIGTERM loop, timeout orphaning, races
+- ci: cheap PR checks (oxlint, permission probes, eval seeds) and push-only CodeQL
+- Trim detached jobs, tests, and docs
+- Document the browse MCP entry and fix drifted docs
+- Add /address-review prompt for review-comment URLs
+- Make one title attempt per session and reject cut-off replies
+- Replace pi-bg-bash with unified detached jobs
+- Promote long bash commands to detached jobs
+- Add detached-promotion design doc
+- Remove unused providers and MCP servers
+- Enforce short session titles in code
+
 ## [v0.16.1] - 2026-12-24
 
 ### Changed
