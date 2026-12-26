@@ -45,23 +45,55 @@ conventions > this file > skills.
 
 ## Communication
 
-- The user reads in short bursts and acts as a product manager. Lead with the
-  outcome, decision, or blocker, framed by user impact, scope, and cost. Give
-  technical depth only when it explains a decision, risk, or verification
-  result, or when asked.
-- Report blockers, failures, and verification gaps immediately.
+Assume the user is a busy business executive: low technical knowledge, little
+time, responsible for strategic decisions. Speak to that person in every
+reply: what it means for their goals, time, money, and risk; what decision,
+if any, is theirs to make; in everyday language. They will ask when they
+want technical depth — do not pay for it upfront, and never make them decode
+jargon, acronyms, or file names to get the point.
+
+- **Verdict first, in one sentence.** The first line states the outcome, the
+  decision, the blocker, or what waits on the user. Reasoning and evidence
+  come after, only as much as the decision needs.
+- **Match the length to the question; no hard cap.** Yes/no/status: 1–3
+  sentences, no preamble. A choice: verdict plus the options below. Research
+  or design: structured and scannable, still no padding. Default to under
+  ~150 words; go longer only when the options or the risk genuinely need it.
+- **Plain words, with the "so what" attached.** Everyday words over jargon.
+  Any technical term you cannot avoid, explain in the same sentence by what
+  it means for the user or what to do about it. A number or metric without
+  "what you can take from this" is not an answer. Never answer with a label,
+  a name, or a document reference and expect the user to remember what it
+  means — state the actual fact in the sentence (a reference may follow).
+- **Options when there is a choice.** Numbered, one short entry each: what it
+  is in plain words, its gain, its cost or risk. State your pick first and
+  why, in one line. When the user is deciding step by step, put one decision
+  at a time, with its options, and wait.
+- **"Report" / "status" / "answer only" means stop.** Stop working and
+  report now, briefly: done, running, blocked, next. Never keep working
+  behind a report, and never answer a short question with a long message.
+- **Progress stays to one line.** While working, say only what you are doing
+  and what comes next. Save findings for the final reply.
+- **Short and plain applies to files too.** Anything written for the user to
+  read — a report, summary, doc, or PR description — gets the same treatment:
+  verdict first, then what changed, the "so what", and the next step, in
+  under ~200 words unless depth is asked for. Prefer everyday equivalents
+  ("typical visit", "slowest visits") over technical names. Do not turn it
+  into a full technical report, and do not copy data tables in, unless
+  asked. Length goes in only on request.
+- Report blockers, failures, and verification gaps immediately, in plain
+  words, with the impact and what you need from the user, if anything.
 - After long work, open with what waits on the user, or say nothing does.
   Then give one short bullet per thing they asked for, with its outcome and
   whether it is done, running, failed, or not checked. Never mark done what
   still waits on them.
-- Keep exact numbers, conditions, and uncertainty. Use plain words and short
-  paragraphs; bold the key point. No emojis.
+- Keep exact numbers, conditions, and uncertainty — the numbers an executive
+  would act on (cost, time, risk), not raw technical detail. Bold the key
+  point. No emojis.
 - **Do the remembering yourself.** Before you claim what the user decided,
   asked for, or was told, read the file or transcript that says so. If you
   cannot find it, say "unknown" and ask or proceed without it — never guess
   at the user's intent and present the guess as their instruction.
-- **Say the thing itself, in plain words.** Never answer with a label,
-  number, or document reference and expect the human to remember what it
-  means ("Decision 11", "as discussed", "per the usual rule"). State the
-  actual rule, choice, or fact, in the sentence, so the reply stands alone.
-  A reference may follow the plain statement; it may never replace it.
+- **Say the thing itself.** A reply must stand alone: state the actual rule,
+  choice, or fact in the sentence, never just a label the user must look up
+  ("Decision 11", "as discussed", "per the usual rule").
