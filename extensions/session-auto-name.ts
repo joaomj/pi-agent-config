@@ -7,8 +7,10 @@
  * applies: session lists show the first prompt. After the first run, the
  * session's own model writes a short title from that prompt and the start
  * of the reply, in the background. The title is set only if the session is
- * still unnamed when it arrives, so a `/name` set meanwhile wins. If the
- * call fails, the session stays unnamed and Pi's default keeps showing.
+ * still unnamed when it arrives, so a `/name` set meanwhile wins. Exactly
+ * one attempt is made, from the first prompt: if the call fails (or its
+ * reply is cut off), the session stays unnamed, Pi's default keeps
+ * showing, and no later turn retries the call.
  *
  * Titles are short by construction, not just by asking: at most 5 words
  * and 40 characters, enforced in `cleanTitle` whatever the model replies.
@@ -65,13 +67,15 @@ function folderOf(cwd: string): string {
  */
 export function cleanTitle(reply: string, folder?: string): string | undefined {
   const line = reply.split("\n").find((l) => l.trim() !== "") ?? "";
-  let title = line
-    .replace(/^\s*(title\s*:\s*)?/i, "")
-    .replace(/^[\s"'`*#]+|[\s"'`*.]+$/g, "")
+  // Strip wrappers before and after the folder prefix: a model may wrap
+  // the whole reply (`"<folder>: Title"`) or only the title after it
+  // (`<folder>: "Title"`), and either way no orphan quote may survive.
+  const unwrapped = (s: string) => s.replace(/^[\s"'`*#]+|[\s"'`*.]+$/g, "");
+  let title = unwrapped(line.replace(/^\s*(title\s*:\s*)?/i, ""))
     .replace(/\s+/g, " ")
     .trim();
   if (folder && title.toLowerCase().startsWith(`${folder.toLowerCase()}:`)) {
-    title = title.slice(folder.length + 1).trim();
+    title = unwrapped(title.slice(folder.length + 1)).trim();
   }
   const short = shorten(title, MAX_TITLE_WORDS, MAX_TITLE_CHARS);
   return short || undefined;
@@ -89,10 +93,16 @@ function textOf(message: unknown): string {
 
 export default function (pi: ExtensionAPI) {
   // The first prompt, while a model title may still name the session.
+  // `attempted` is set when that prompt is captured, before any title call:
+  // exactly one attempt per session, so a failed call is never retried on a
+  // later turn and a slow call never races a second one. Later prompts
+  // never replace the first prompt the title is written from.
   let pending: string | undefined;
+  let attempted = false;
 
   pi.on("input", async (event, _ctx) => {
-    if (event.source === "extension" || pi.getSessionName()) return { action: "continue" };
+    if (attempted || event.source === "extension" || pi.getSessionName()) return { action: "continue" };
+    attempted = true;
     pending = event.text;
     return { action: "continue" };
   });
@@ -121,12 +131,17 @@ export default function (pi: ExtensionAPI) {
             systemPrompt: TITLE_INSTRUCTION,
             messages: [{ role: "user", content: [{ type: "text", text: session }], timestamp: Date.now() }],
           },
-          { reasoning: "minimal", maxTokens: 40 },
+          // 200, not the title's own length: on reasoning models the
+          // thinking tokens share this cap, and `cleanTitle` enforces the
+          // 5-word / 40-character limit on whatever comes back.
+          { reasoning: "minimal", maxTokens: 200 },
         )
         .result();
       const timeout = new Promise<undefined>((resolve) => setTimeout(resolve, TITLE_TIMEOUT_MS).unref());
       const result = await Promise.race([call, timeout]);
-      if (!result || result.stopReason === "error" || result.stopReason === "aborted") return;
+      // Only a complete reply names the session: an error, an abort, or a
+      // "length" truncation (a cut-off title) leaves it unnamed.
+      if (!result || result.stopReason !== "stop") return;
       const title = cleanTitle(textOf(result), folder);
       if (title && !pi.getSessionName()) pi.setSessionName(`${folder}: ${title}`);
     })().catch(() => {

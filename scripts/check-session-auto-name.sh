@@ -6,11 +6,18 @@
 #    shows meanwhile); after the first reply the model's title names it
 #    `<folder>: <title>`, cleaned of quotes and a trailing period. A later
 #    prompt renames nothing.
-# 2. When the title call fails, the session stays unnamed (no name is set).
+# 2. When the title call fails, the session stays unnamed (no name is set)
+#    and a later prompt makes no second attempt.
 # 3. A name set while the title call runs is kept.
 # 4. A session started with --name keeps that name, and no title is asked for.
 # 5. A title longer than 5 words / 40 characters is cut to those limits at a
 #    word boundary, whatever the model replies.
+# 6. A second prompt while the title call is still running makes no second
+#    call; the name comes from the first prompt's call.
+# 7. A title reply cut off by the token limit (stopReason "length") names
+#    nothing.
+# 8. A title wrapped in quotes after a repeated `<folder>:` prefix is
+#    cleaned of both, leaving no orphan quote.
 #
 #   scripts/check-session-auto-name.sh
 #
@@ -28,7 +35,9 @@ export PI_CODING_AGENT_DIR="${work}/agent"
 # A model that answers chat requests with "ok". A title request (its system
 # prompt asks for a short title) gets the behavior in ${work}/title: "ok" replies
 # with a title, "fail" answers HTTP 500, "slow" replies after 3 s, "long"
-# replies with a title over the word/character limits. Each title
+# replies with a title over the word/character limits, "length" replies
+# with a cut-off title and finish_reason "length", "quoted-folder" replies
+# with the folder prefix repeated and the title in quotes. Each title
 # request adds a line to ${work}/title-requests.
 cat > "${work}/server.mjs" <<'EOF'
 import http from "node:http";
@@ -37,10 +46,10 @@ const [portFile, modeFile, titleLog] = process.argv.slice(2);
 const chunk = (delta, finish = null) =>
   `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "m",
     choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-const answer = (res, text) => {
+const answer = (res, text, finish = "stop") => {
   res.writeHead(200, { "content-type": "text/event-stream" });
   res.write(chunk({ role: "assistant", content: text }));
-  res.write(chunk({}, "stop"));
+  res.write(chunk({}, finish));
   res.end("data: [DONE]\n\n");
 };
 http.createServer((req, res) => {
@@ -51,9 +60,12 @@ http.createServer((req, res) => {
     appendFileSync(titleLog, "title\n");
     const mode = readFileSync(modeFile, "utf8").trim();
     if (mode === "fail") { res.writeHead(500, { "content-type": "application/json" }); return res.end('{"error":"down"}'); }
+    if (mode === "length") return answer(res, '"Camera decoding off ma', "length");
     const text = mode === "long"
       ? '"Decoding camera frames off the main thread for smoother rendering."\n'
-      : '"Camera decoding off main thread."\n';
+      : mode === "quoted-folder"
+        ? 'my project: "Camera decoding off main thread"\n'
+        : '"Camera decoding off main thread."\n';
     setTimeout(() => answer(res, text), mode === "slow" ? 3000 : 0);
   });
 }).listen(0, "127.0.0.1", function () { writeFileSync(portFile, String(this.address().port)); });
@@ -114,9 +126,10 @@ got=$(run "${work}/s1" ok "$(prompt $'\n'"${long}"$'\nsecond line')" "$(prompt "
 echo "OK: the session stays unnamed until the model's title names it, and a later prompt renames nothing"
 
 # 2.
-got=$(run "${work}/s2" fail "$(prompt "${long}")")
+got=$(run "${work}/s2" fail "$(prompt "${long}")" "$(prompt "Now add tests")")
 [[ "${got}" == "0|" ]] || die "failed title: expected '0|', got '${got}'"
-echo "OK: when the title call fails, the session stays unnamed and Pi's default shows instead"
+[[ $(wc -l < "${work}/title-requests") -eq 1 ]] || die "failed title: expected 1 title request, got $(wc -l < "${work}/title-requests")"
+echo "OK: when the title call fails, the session stays unnamed, Pi's default shows instead, and a later prompt retries nothing"
 
 # 3.
 got=$(run "${work}/s3" slow "$(prompt "${long}")" '{"type":"set_session_name","name":"Mine"}')
@@ -134,3 +147,20 @@ long_titled="my project: Decoding camera frames off the"
 got=$(run "${work}/s5" long "$(prompt "${long}")")
 [[ "${got}" == "1|${long_titled}" ]] || die "long title: expected '1|${long_titled}', got '${got}' (names: $(names "${work}/s5"))"
 echo "OK: a title over 5 words / 40 characters is cut at a word boundary in code"
+
+# 6.
+got=$(run "${work}/s6" slow "$(prompt "${long}")" "$(prompt "Now add tests")")
+[[ "${got}" == "1|${titled}" ]] || die "slow title with second prompt: expected '1|${titled}', got '${got}' (names: $(names "${work}/s6"))"
+[[ $(wc -l < "${work}/title-requests") -eq 1 ]] || die "slow title with second prompt: expected 1 title request, got $(wc -l < "${work}/title-requests")"
+echo "OK: a prompt sent while the title call runs makes no second call"
+
+# 7.
+got=$(run "${work}/s7" length "$(prompt "${long}")")
+[[ "${got}" == "0|" ]] || die "length-truncated title: expected '0|', got '${got}'"
+[[ $(wc -l < "${work}/title-requests") -eq 1 ]] || die "length-truncated title: expected 1 title request, got $(wc -l < "${work}/title-requests")"
+echo "OK: a reply cut off by the token limit names nothing"
+
+# 8.
+got=$(run "${work}/s8" quoted-folder "$(prompt "${long}")")
+[[ "${got}" == "1|${titled}" ]] || die "quoted folder title: expected '1|${titled}', got '${got}' (names: $(names "${work}/s8"))"
+echo "OK: a quoted title after a repeated folder prefix leaves no orphan quote"
