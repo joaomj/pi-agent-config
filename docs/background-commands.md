@@ -9,7 +9,8 @@ applies it to each tool:
 | Tool | After the limit |
 | --- | --- |
 | `bash` | [`detached-promotion`](../extensions/detached-promotion.ts) moves the command to a detached job that survives this session. |
-| `bash` with `background: true` or `waitFor` | [`pi-bg-bash`](https://pi.dev/packages/pi-bg-bash) runs it as a session task, as before. |
+| `bash` with `background: true` | A detached job starts at once and returns its id. |
+| `bash` with `waitFor` | The call returns when the text appears; the command keeps running as a detached job. |
 | `codemode` | The script keeps running as task `cm-N`. `codemode_kill` stops it. |
 
 Time spent on a permission dialog does not count: the call starts only after
@@ -44,17 +45,18 @@ the recorded pid still belongs to the job, so a reused pid is never
 signalled. The runner's deadline is the backstop; the sweep is the second
 line of defense.
 
-Only terminating jobs are promoted. A call with `background: true` or
-`waitFor` — the usual shape of a dev server — stays a pi-bg-bash session
-task and ends with the session. A promoted job that starts its own session
-with `setsid` escapes the deadline kill; its status file names the main
-pid.
+Every long-running shape becomes the same kind of job, servers included:
+a dev server started with `waitFor` survives closing Pi and is stopped at
+the fixed 30-minute deadline. A server that must outlive that is started
+outside this machinery, for example under tmux at the operator's explicit
+request. A job that starts its own session with `setsid` escapes the
+deadline kill; its status file names the main pid.
 
 `foreground-limit` still moves a `timeout` longer than the limit into the
 command (`node extensions/deadline.mjs N ...`) and removes the parameter,
-and it puts `:;` before a leading `sleep`, so pi-bg-bash's session tasks
-also move at the limit. The command still ends at its deadline. This also
-covers `waitFor` with a `timeout`.
+and it puts `:;` before a leading `sleep`, so those calls also move at the
+limit. The command still ends at its deadline. This also covers `waitFor`
+with a `timeout`.
 
 ## Reading and stopping detached jobs
 
@@ -91,10 +93,10 @@ bash jobs.
 - The model can call `bash` with `background: true` to start a session task at once.
 - The model can call `bash` with `waitFor: "<text>"` to return when that text appears in the output, for example when a server is ready.
 - `ctrl+shift+b` moves the running foreground command to the background.
-- `/bg` lists the session tasks of pi-bg-bash.
+- `/jobs` lists detached jobs.
 
-The model reads session task output with `bash_output`, lists tasks with
-`bash_tasks`, and stops a task with `bash_kill`.
+The model reads job output with `job_output`, lists jobs with `job_tasks`,
+and stops a job with `job_kill`.
 
 ## Check
 
@@ -106,13 +108,13 @@ garbage-collection sweep.
 
 ## Limits
 
-- The 30-minute deadline is fixed. A job that needs longer must be chained
-  or run with `background: true` as a session task.
+- The 30-minute deadline is fixed for every job, background starts and
+  servers included. A job that needs longer runs outside this machinery,
+  for example under tmux.
 - Detached job logs are not capped while a job runs; they are pruned
   24 hours after the job ends.
-- `pi-bg-bash` reads `PI_BG_BASH_PROMOTE_MS` for its own promotion of
-  session tasks. A later release can rename or remove it.
-  [package.json](../package.json) pins version `0.4.1` for this reason.
-  Check the variable in `src/foreground.ts` before you change the pin.
+- `PI_BG_BASH_PROMOTE_MS` keeps its name for compatibility, although
+  nothing external reads it any more: `foreground-limit` sets it and
+  `detached-promotion` reads it.
 - MCP tools declared directly to the model (`exposure: "direct"`) are not
   limited. Tools reached through `codemode` are.

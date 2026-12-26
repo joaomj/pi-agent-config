@@ -15,8 +15,7 @@
   "dependencies": {
     "@ff-labs/pi-fff": "0.11.0",
     "@gotgenes/pi-permission-system": "41.0.0",
-    "@opencode/browse": "0.1.5",
-    "pi-bg-bash": "0.4.1"
+    "@opencode/browse": "0.1.5"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"

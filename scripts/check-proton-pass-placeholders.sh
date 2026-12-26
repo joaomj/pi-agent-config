@@ -144,7 +144,7 @@ EOF
 (cd "${work}" && pi -p -ne --no-session \
   -e "${repo_root}/extensions/proton-pass-placeholders.ts" \
   -e "${repo_root}/extensions/foreground-limit.ts" \
-  -e "${repo_root}/node_modules/pi-bg-bash/src/index.ts" \
+  -e "${repo_root}/extensions/detached-promotion.ts" \
   -e "${work}/provider.ts" --tools bash --model check/m "go") > "${work}/run.log" 2>&1 \
   || { tail -20 "${work}/run.log" >&2; die "pi exited with an error"; }
 

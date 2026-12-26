@@ -5,8 +5,7 @@
  *
  * - `bash`: detached-promotion moves a foreground command to a detached job
  *   after `PI_BG_BASH_PROMOTE_MS`, which it reads on every call; this extension
- *   sets it. pi-bg-bash still serves `background: true` and `waitFor` calls
- *   as session tasks, and it never moves a call that sets `timeout` or
+ *   sets it. The promotion path never moves a call that sets `timeout` or
  *   starts with `sleep`, so this extension moves a long `timeout` into the
  *   command (`deadline.mjs`, run by Node) and puts `:;` before `sleep`. The
  *   call keeps its deadline and still moves to the background.
@@ -249,7 +248,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", (event) => {
     const input = event.input as Record<string, unknown>;
-    if (event.toolName !== "bash" || !pi.getAllTools().some((tool) => tool.name === "bash_output")) return;
+    if (event.toolName !== "bash" || !pi.getAllTools().some((tool) => tool.name === "job_output")) return;
     // A background call already uses `timeout` as the task deadline.
     if (input.background || typeof input.command !== "string") return;
     if (typeof input.timeout === "number" && input.timeout > seconds) {
@@ -266,7 +265,7 @@ export default function (pi: ExtensionAPI) {
       ctx.ui.notify(startup.error, "warning");
     }
     const options = event.systemPromptOptions;
-    if (!options.selectedTools.includes("bash_output")) return;
+    if (!options.selectedTools.includes("job_output")) return;
     // A changed limit must replace the earlier rule, not sit next to it.
     options.promptGuidelines = options.promptGuidelines.filter((rule) => !rule.startsWith(RULE_START));
     options.promptGuidelines.push(

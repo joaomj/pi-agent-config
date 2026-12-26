@@ -1,12 +1,14 @@
 # Detached promotion (design and implementation)
 
 Status: design agreed 2026-12-24; implemented 2026-12-26 as
-`extensions/detached-promotion.ts` with `extensions/detached-runner.mjs`,
-wrapping pi-bg-bash's `bash` tool. Decisions taken at implementation:
-the hard cap is a fixed 30 minutes, promotion is for terminating jobs
-only (`background: true` and `waitFor` stay pi-bg-bash session tasks), and
-finished job logs are retained for 24 hours. Codemode keeps
-foreground-limit's session-bound treatment.
+`extensions/detached-promotion.ts` with `extensions/detached-runner.mjs`.
+Decisions taken at implementation: the hard cap is a fixed 30 minutes for
+every job, finished job logs are retained for 24 hours, and pi-bg-bash was
+removed entirely — `background: true` and `waitFor` start or promote into
+the same detached jobs, servers included. A server that must outlive the
+cap runs outside this machinery, for example under tmux at the operator's
+explicit request. Codemode keeps foreground-limit's session-bound
+treatment.
 
 ## Problem
 
@@ -117,9 +119,12 @@ again.
 
 - Hard cap: fixed 30 minutes, enforced by the runner
   (`PI_DETACHED_DEADLINE_SECONDS` overrides it, for tests).
-- Promotion is for terminating jobs only; servers stay session tasks via
-  `background: true` + `waitFor` in pi-bg-bash.
+- Every long-running shape is a detached job: promotion after the limit,
+  `background: true` at once, and `waitFor` when its text appears — dev
+  servers included, with the same 30-minute cap. (Revised from the
+  terminating-only leaning: long servers are started outside, e.g. tmux.)
 - Finished job logs and status files are pruned after 24 hours.
-- pi-bg-bash stays for session tasks; detached-promotion instantiates it
-  and wraps only its `bash` tool. Codemode stays session-bound under
-  foreground-limit, so no job is ever in two registries.
+- pi-bg-bash is removed: detached-promotion owns the `bash` tool and the
+  single job registry. Codemode stays session-bound under
+  foreground-limit; it is a different kind of task, not a second registry
+  for the same job.

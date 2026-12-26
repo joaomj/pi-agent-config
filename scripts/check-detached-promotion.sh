@@ -15,6 +15,9 @@
 # 6. The session-start sweep kills a forged past-deadline job, refuses one
 #    whose pid start time does not match (PID-reuse guard), prunes a job
 #    finished over 24 h ago, and adopts a still-running job with a notice.
+# 7. `background: true` starts a job at once and reports its completion.
+# 8. `waitFor` returns when the text appears and the job keeps running; a
+#    command that ends without the text says it never appeared.
 #   scripts/check-detached-promotion.sh
 #
 # Uses a scratch Pi directory and state home; your own configuration is not
@@ -107,8 +110,8 @@ wait_terminal() {
 }
 
 # 1. Promotion and in-session completion.
-id1="$(job_id 'sleep 4; echo SURVIVED')"
-run '[{"tool":"bash","args":{"command":"sleep 4; echo SURVIVED"}},{"text":"Waiting."},{"text":"Done."}]'
+id1="$(job_id 'sleep 3; echo SURVIVED')"
+run '[{"tool":"bash","args":{"command":"sleep 3; echo SURVIVED"}},{"text":"Waiting."},{"text":"Done."}]'
 [[ ${requests} -eq 3 ]] || { cat "${work}/run.log" >&2; die "promotion: expected 3 model requests, got ${requests}"; }
 nth 2 | grep -q "moved to the background as detached job ${id1}" \
   || { nth 2 | head -c 2000 >&2; die "promotion: the call did not return a detached job at the limit"; }
@@ -165,6 +168,7 @@ wait_terminal "${id5}" 10 || die "job_kill: the job never terminated"
 grep -q 'NEVER_KILLED' "${state_root}/${id5}/log" && die "job_kill: the command finished despite the kill"
 echo "OK: job_kill stops a promoted job"
 
+# 6. `background: true` starts a job at once and reports its completion.
 # 6. The session-start sweep: deadline kill, pid-guard refusal, pruning,
 #    adoption. Forged jobs with real sleeper process groups.
 node - "${work}" "${state_root}" <<'EOF'
@@ -212,3 +216,28 @@ grep -q 'adopted0000000000000' "${work}/run.log" \
   || die "gc: the session start did not surface the adopted job"
 kill -9 "$(pid_of guardPid)" "$(pid_of adoptedPid)" 2>/dev/null || true
 echo "OK: the sweep kills past-deadline jobs, honors the pid guard, prunes after 24 h, and adopts running jobs"
+
+# 7. background: true starts a job at once.
+id7="$(job_id 'sleep 2; echo BGSTART')"
+run '[{"tool":"bash","args":{"command":"sleep 2; echo BGSTART","background":true}},{"text":"Waiting."},{"text":"Done."}]'
+[[ ${requests} -eq 3 ]] || { cat "${work}/run.log" >&2; die "background: expected 3 model requests, got ${requests}"; }
+nth 2 | grep -q "Started detached job ${id7}" \
+  || { nth 2 | head -c 2000 >&2; die "background: the call did not return a job id at once"; }
+nth 3 | grep -q "Detached job ${id7} finished" || die "background: no completion message"
+nth 3 | grep -q 'BGSTART' || die "background: the completion message lacks the job output"
+echo "OK: background: true starts a detached job at once and reports its result"
+
+# 8. waitFor: matched text promotes early; a command that ends without the
+#    text says it never appeared.
+id8="$(job_id 'sleep 1; echo READY; sleep 3; echo AFTERWAIT')"
+run '[{"tool":"bash","args":{"command":"sleep 1; echo READY; sleep 3; echo AFTERWAIT","waitFor":"READY"}},{"text":"Waiting."},{"text":"Done."}]'
+nth 2 | grep -q 'appeared after' \
+  || { nth 2 | head -c 2000 >&2; die "waitFor: the call did not return when the text appeared"; }
+nth 2 | grep -q "detached job ${id8}" || die "waitFor: the command did not become a detached job"
+nth 3 | grep -q "Detached job ${id8} finished" || die "waitFor: no completion message"
+nth 3 | grep -q 'AFTERWAIT' || die "waitFor: the job did not keep running after the match"
+run '[{"tool":"bash","args":{"command":"echo quick","waitFor":"never-there-zzz"}},{"text":"Done."}]'
+[[ ${requests} -eq 2 ]] || die "waitFor-never: expected 2 model requests, got ${requests}"
+nth 2 | grep -q 'never-there-zzz' && nth 2 | grep -q 'never appeared in the output' \
+  || { nth 2 | head -c 2000 >&2; die "waitFor-never: the result does not say the text never appeared"; }
+echo "OK: waitFor returns when its text appears and says so when it never does"

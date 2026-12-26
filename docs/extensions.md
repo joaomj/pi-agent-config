@@ -20,22 +20,19 @@ provides `fffind` and `ffgrep`.
 
 ### Background commands
 
-[`detached-promotion`](../extensions/detached-promotion.ts) wraps the `bash` tool:
+[`detached-promotion`](../extensions/detached-promotion.ts) owns the `bash` tool:
 a command still running at the limit becomes a detached job that survives the
 session, ends within a fixed 30-minute deadline, and reports its end with the
-log tail. It adds the `job_output`, `job_tasks`, and `job_kill` tools. Calls
-with `background: true` or `waitFor` still go to
-[`pi-bg-bash`](https://pi.dev/packages/pi-bg-bash) 0.4.1, which this extension
-instantiates for its session tasks, the `bash_output`, `bash_tasks`, and
-`bash_kill` tools, the `/bg` command, and the `ctrl+shift+b` shortcut.
+log tail. `background: true` starts such a job at once and `waitFor` promotes
+when its text appears. It adds the `job_output`, `job_tasks`, and `job_kill`
+tools, the `/jobs` command, and the `ctrl+shift+b` shortcut.
 
 This package adds [`foreground-limit`](../extensions/foreground-limit.ts), which
 sets the limit to 20 seconds, applies it also to calls that set
 `timeout` or start with `sleep`, and applies it to `codemode` too. Change it with `PI_BG_BASH_PROMOTE_MS` (milliseconds) or
 `/bgtimer <seconds>`. See [Background commands](background-commands.md).
 
-Session task logs live under `$XDG_STATE_HOME/pi-bg/` and detached job logs
-under `$XDG_STATE_HOME/pi-detached/`, outside the project.
+Job logs live under `$XDG_STATE_HOME/pi-detached/`, outside the project.
 
 ### Permission checks
 
