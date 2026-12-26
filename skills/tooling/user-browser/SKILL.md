@@ -5,7 +5,7 @@ description: Operate the user's Chromium browser with its real logins (this mach
 
 # User browser
 
-`scripts/browse` runs [browse](https://github.com/anomalyco/browse) 0.1.5,
+`scripts/browse` runs [browse](https://github.com/anomalyco/browse) 0.5.2,
 bundled with this package, with automatic updates off. browse has two parts:
 a relay that runs next to the agent and starts on the first command, and a
 browser extension that runs the relay's commands in the user's browser. It
@@ -70,10 +70,9 @@ scripts/browse tools                              # every tool
 scripts/browse <tool> --help                      # one tool's options
 ```
 
-Write tool options as `--name=value`: browse 0.1.5 refuses `--name value`
-with "needs a value". Only `--tab`, `--json`, `--output`, and `--file` also
-take a space. Tool results are JSON. `--json '<object>'` passes all arguments
-at once.
+Write tool options as `--name=value`. The space form `--name value` also
+works in browse 0.5.2; tested with `tabs --action close --group <name>`.
+Tool results are JSON. `--json '<object>'` passes all arguments at once.
 
 ### The same browser over MCP (optional, local config)
 

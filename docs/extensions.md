@@ -15,7 +15,7 @@ with a package filter, as [Turn off one part](install.md#turn-off-one-part) show
 
 ### Indexed file search
 
-[`@ff-labs/pi-fff`](https://www.npmjs.com/package/@ff-labs/pi-fff) 0.11.0
+[`@ff-labs/pi-fff`](https://www.npmjs.com/package/@ff-labs/pi-fff) 0.12.1
 provides `fffind` and `ffgrep`.
 
 ### Background commands
@@ -93,7 +93,7 @@ default is the backstop.
 
 ### User browser
 
-[`@opencode/browse`](https://github.com/anomalyco/browse) 0.1.5 provides the
+[`@opencode/browse`](https://github.com/anomalyco/browse) 0.5.2 provides the
 `browse` CLI and relay, a native binary for each platform. The relay runs next
 to the agent; the browse extension from the Chrome Web Store runs its commands
 in the user's browser. The
