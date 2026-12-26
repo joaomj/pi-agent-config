@@ -656,7 +656,7 @@ export default function (pi: ExtensionAPI) {
     `A foreground command ${limitSegment()}`;
 
   /** `definition` whose loadout states the current limit, so `/bgtimer` updates it at the next tool change. */
-  function describingLimit<T extends ToolDefinition<any, any>>(definition: T): T {
+  function describingLimit(definition: ToolDefinition<any, any, any>): ToolDefinition<any, any, any> {
     return {
       ...definition,
       prepareLoadout(loadout) {
@@ -797,7 +797,9 @@ export default function (pi: ExtensionAPI) {
       }
       return result;
     },
-  }));
+    // The spread builtin's renderCall is typed for the builtin's own parameters;
+    // widening to ToolDefinition<any, any, any> is the registerTool contract.
+  } as unknown as ToolDefinition<any, any, any>));
 
   pi.registerShortcut("ctrl+shift+b", {
     description: "Move the running foreground command to a detached job",
