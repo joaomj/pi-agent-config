@@ -41,5 +41,8 @@
       "node_modules/@ff-labs/pi-fff/src/index.ts",
       "node_modules/pi-bg-bash/src/index.ts"
     ]
+  },
+  "devDependencies": {
+    "jiti": "^2.7.0"
   }
 }
