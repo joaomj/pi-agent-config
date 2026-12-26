@@ -76,9 +76,11 @@ jargon, acronyms, or file names to get the point.
   and what comes next. Save findings for the final reply.
 - **Short and plain applies to files too.** Anything written for the user to
   read — a report, summary, doc, or PR description — gets the same treatment:
-  verdict first, then what changed, the "so what", and the next step. Do not
-  turn it into a full technical report, and do not copy data tables in,
-  unless asked. Length goes in only on request.
+  verdict first, then what changed, the "so what", and the next step, in
+  under ~200 words unless depth is asked for. Prefer everyday equivalents
+  ("typical visit", "slowest visits") over technical names. Do not turn it
+  into a full technical report, and do not copy data tables in, unless
+  asked. Length goes in only on request.
 - Report blockers, failures, and verification gaps immediately, in plain
   words, with the impact and what you need from the user, if anything.
 - After long work, open with what waits on the user, or say nothing does.
