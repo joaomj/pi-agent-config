@@ -102,7 +102,7 @@ export default function (pi: ExtensionAPI) {
           { reasoning: "minimal", maxTokens: 200 },
         )
         .result();
-      const timeout = new Promise<undefined>((resolve) => setTimeout(resolve, TITLE_TIMEOUT_MS).unref());
+      const timeout = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), TITLE_TIMEOUT_MS).unref());
       const result = await Promise.race([call, timeout]);
       if (!result || result.stopReason === "error" || result.stopReason === "aborted") return;
       const title = cleanTitle(textOf(result));
