@@ -52,7 +52,7 @@ note "Updating CHANGELOG.md"
 bash scripts/update-changelog.sh "${tag}"
 
 note "Checking that the package installs and loads"
-scripts/check-package.sh
+scripts/check-package.sh --release
 
 git add package.json CHANGELOG.md "${install_docs[@]}"
 git commit --quiet -m "release: ${tag}"

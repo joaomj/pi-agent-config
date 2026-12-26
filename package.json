@@ -15,8 +15,7 @@
   "dependencies": {
     "@ff-labs/pi-fff": "0.11.0",
     "@gotgenes/pi-permission-system": "41.0.0",
-    "@opencode/browse": "0.1.5",
-    "pi-bg-bash": "0.4.1"
+    "@opencode/browse": "0.1.5"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
@@ -39,7 +38,7 @@
       "extensions/shared-rules.ts",
       "extensions/ticket-harness.ts",
       "node_modules/@ff-labs/pi-fff/src/index.ts",
-      "node_modules/pi-bg-bash/src/index.ts"
+      "extensions/detached-promotion.ts"
     ]
   },
   "devDependencies": {

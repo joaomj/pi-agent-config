@@ -90,8 +90,7 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
 
    The package bundles `@gotgenes/pi-permission-system`, so a separate
    entry for it would register a second copy of its tools; remove it as
-   listed above. Remove `pi-claude-directsdk` if listed: it is discontinued
-   and no longer offered. Remove `npm:pi-browser-use`:
+   listed above. Remove `npm:pi-browser-use`:
    the bundled `user-browser` skill replaces it.
 
 3. Run `pi list` again. None of the packages removed in step 2 appear.

@@ -79,6 +79,8 @@ versions.lock
 !/extensions/ticket-harness.ts
 !/extensions/deadline.mjs
 !/extensions/proton-pass-placeholders.ts
+!/extensions/detached-promotion.ts
+!/extensions/detached-runner.mjs
 /telemetry.json.example
 /.env.example
 /scripts/sync.mjs

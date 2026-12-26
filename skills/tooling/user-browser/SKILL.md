@@ -75,6 +75,37 @@ with "needs a value". Only `--tab`, `--json`, `--output`, and `--file` also
 take a space. Tool results are JSON. `--json '<object>'` passes all arguments
 at once.
 
+### The same browser over MCP (optional, local config)
+
+The CLI above is the default path. The browse binary also runs as an MCP
+server (`browse mcp`, stdio) against the same relay, pairing, and browser
+extension. To offer it as `mcp__browse` tools in Pi, add this entry to
+`~/.pi/agent/mcp.json` (local config, not shipped in this package) and restart
+Pi:
+
+```json
+{
+  "mcpServers": {
+    "browse": {
+      "command": "<installed package>/skills/tooling/user-browser/scripts/browse",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Use the installed package's `scripts/browse` wrapper as the command, not a
+self-updating `browse` binary: the wrapper pins the version and turns
+automatic updates off, so MCP and CLI always talk to the same relay version.
+Check with `pi mcp list`, which should report `browse: connected`.
+
+If the `mcp__browse` namespace is absent, the MCP server is not configured in
+`mcp.json`. That is a missing local entry, not a broken relay: pairing and
+the relay are shared with the CLI, so a working `scripts/browse status` with
+no MCP namespace means "not configured", never "the MCP relay path is
+broken". Say which it is, then either add the entry above (ask first; it
+changes local config) or use the CLI.
+
 ## 3. Work with a page
 
 **Read.** Start with `snapshot`: it lists headings, tables, and every control
@@ -187,3 +218,4 @@ browser, run `scripts/browse pair --revoke <browser>`;
 | `navigate` returns `challenge` | A bot check or block page | Run `handoff` for the user to pass it |
 | A command waits a long time on a hidden tab | The page pauses while hidden | Open the tab with `--keepVisible` |
 | The relay runs an old configuration | It started before a change | `scripts/browse restart` |
+| No `mcp__browse` namespace, but the CLI works | No `browse` entry in `~/.pi/agent/mcp.json` | Add the MCP entry in [The same browser over MCP](#the-same-browser-over-mcp-optional-local-config) and restart Pi, or use the CLI |

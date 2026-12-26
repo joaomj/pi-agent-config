@@ -37,9 +37,7 @@
  *   link on in `authorizerChain`.
  *
  * A resumed session reloads the contract from the file, and it ends when
- * the worktree is removed after the PR opens. Sessions started before this
- * file format still restore their contract from the old `ticket_contract`
- * tool results.
+ * the worktree is removed after the PR opens.
  */
 
 import { createHash } from "node:crypto";
@@ -47,7 +45,6 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-const LEGACY_TOOL = "ticket_contract";
 const CONTRACT_FILE = "ticket-contract.md";
 const SECTION = "ticket_contract";
 const MAX_CONTINUATIONS = 2;
@@ -111,21 +108,12 @@ export default function (pi: ExtensionAPI) {
       ? `Approved contract for ${contract.key}. Do not relax its done check.\n\n${contract.text}`
       : undefined;
 
-  const restore = (ctx: ExtensionContext) => {
-    contract = undefined;
-    for (const entry of ctx.sessionManager.getBranch()) {
-      if (entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === LEGACY_TOOL) {
-        contract = (entry.message.details as { contract?: Contract } | undefined)?.contract ?? contract;
-      }
-    }
-  };
   const active = () => (contract && existsSync(contract.worktree) ? contract : undefined);
   const minutesUsed = () => (Date.now() - Math.max(runStartedAt, recordedAt)) / 60_000;
   const budgetSpent = () => minutesUsed() >= budget.minutes;
 
   pi.on("session_start", async (_event, ctx) => {
     contract = (await loadFromFile(ctx)) ?? undefined;
-    if (!contract) restore(ctx);
     if (contract) recordedAt = Date.now();
     sessionCwd = ctx.cwd;
     if (budget.error) ctx.ui.notify(budget.error, "warning");
@@ -133,7 +121,6 @@ export default function (pi: ExtensionAPI) {
   });
   pi.on("session_tree", async (_event, ctx) => {
     contract = (await loadFromFile(ctx)) ?? undefined;
-    if (!contract) restore(ctx);
     if (contract) recordedAt = Date.now();
   });
   pi.on("session_shutdown", () => {

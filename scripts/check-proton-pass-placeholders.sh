@@ -4,7 +4,7 @@
 # known fake values:
 #
 # 1. A placeholder reaches the command as the value, unquoted, in single quotes,
-#    and in double quotes, while foreground-limit and pi-bg-bash also handle the
+#    and in double quotes, while foreground-limit and detached-promotion also handle the
 #    call; the model sees only the concealed form, never the value.
 # 2. A direct `pass-cli item list` is refused; `pass-cli info` runs.
 # 3. A placeholder in single quotes after an apostrophe in a `#` comment still
@@ -144,7 +144,7 @@ EOF
 (cd "${work}" && pi -p -ne --no-session \
   -e "${repo_root}/extensions/proton-pass-placeholders.ts" \
   -e "${repo_root}/extensions/foreground-limit.ts" \
-  -e "${repo_root}/node_modules/pi-bg-bash/src/index.ts" \
+  -e "${repo_root}/extensions/detached-promotion.ts" \
   -e "${work}/provider.ts" --tools bash --model check/m "go") > "${work}/run.log" 2>&1 \
   || { tail -20 "${work}/run.log" >&2; die "pi exited with an error"; }
 

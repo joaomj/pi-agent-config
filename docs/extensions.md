@@ -20,18 +20,20 @@ provides `fffind` and `ffgrep`.
 
 ### Background commands
 
-[`pi-bg-bash`](https://pi.dev/packages/pi-bg-bash) 0.4.1 replaces the `bash`
-tool. A command that runs longer than the limit moves to the background as a
-task, and a message wakes the session when it ends. It also adds
-`background: true` and `waitFor` to `bash`, the `bash_output`, `bash_tasks`,
-and `bash_kill` tools, the `/bg` command, and the `ctrl+shift+b` shortcut.
+[`detached-promotion`](../extensions/detached-promotion.ts) owns the `bash` tool:
+a command still running at the limit becomes a detached job that survives the
+session, ends within a fixed 30-minute deadline, and reports its end with the
+log tail. `background: true` starts such a job at once and `waitFor` promotes
+when its text appears. It adds the `job_output`, `job_tasks`, and `job_kill`
+tools, the `/jobs` command, and the `ctrl+shift+b` shortcut.
 
-This package adds [`foreground-limit`](../extensions/foreground-limit.ts), which
-sets the limit to 20 seconds instead of 120, applies it also to calls that set
-`timeout` or start with `sleep`, and applies it to `codemode` too. Change it with `PI_BG_BASH_PROMOTE_MS` (milliseconds) or
+`detached-promotion` also applies the limit to calls that set `timeout` or
+start with `sleep`. This package adds [`foreground-limit`](../extensions/foreground-limit.ts), which
+sets the limit to 20 seconds, applies it to `codemode` too, and sets the
+variable the limit is read from. Change it with `PI_BG_BASH_PROMOTE_MS` (milliseconds) or
 `/bgtimer <seconds>`. See [Background commands](background-commands.md).
 
-Task logs live under `$XDG_STATE_HOME/pi-bg/`, outside the project.
+Job logs live under `$XDG_STATE_HOME/pi-detached/`, outside the project.
 
 ### Permission checks
 
@@ -100,7 +102,10 @@ through `scripts/browse`, which turns off browse's automatic updates so the
 pinned version stays, and adds the rules for using the user's accounts and the
 steps to pair a browser on this computer or over Tailscale. It needs Node.js 22
 or later and a Chromium-based browser. It adds no tools, so it costs nothing
-until a task loads the skill.
+until a task loads the skill. An optional local MCP entry
+(`browse mcp` through the same wrapper) is documented in the
+[user-browser skill](../skills/tooling/user-browser/SKILL.md#the-same-browser-over-mcp-optional-local-config);
+it is local config, not part of this package.
 
 ## Evaluated and not installed
 

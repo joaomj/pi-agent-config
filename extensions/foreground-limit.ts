@@ -3,12 +3,10 @@
  * default. After the limit the work continues in the background, and its
  * result arrives as a message that starts the next turn.
  *
- * - `bash`: pi-bg-bash moves a foreground command to the background after
- *   `PI_BG_BASH_PROMOTE_MS`, which it reads on every call; this extension sets
- *   it. pi-bg-bash never moves a call that sets `timeout` or a command that
- *   starts with `sleep`, so this extension moves a long `timeout` into the
- *   command (`deadline.mjs`, run by Node) and puts `:;` before `sleep`. The
- *   call keeps its deadline and still moves to the background.
+ * - `bash`: detached-promotion owns the tool (including the long-`timeout`
+ *   rewriting and `:;` before `sleep`) and reads the limit from
+ *   `PI_BG_BASH_PROMOTE_MS` on every call; this extension sets that variable
+ *   at startup and in `/bgtimer`.
  * - `codemode`: this extension registers the codemode tool itself, wrapped.
  *   Pi then skips its built-in copy and warns at every start while that copy
  *   is enabled, so this extension adds `-builtin:codemode` to the user's
@@ -18,15 +16,12 @@
  * Time spent waiting on a permission dialog is not limited; the call has
  * not started yet.
  *
- * pi-bg-bash writes its own 120 s default into the bash tool description, so
- * the codemode tool, which this extension registers, rewrites that sentence
- * with the real limit through its `prepareLoadout` hook. Pi runs that hook
- * when the active tools change, so after `/bgtimer` the description catches up
- * at the next change. A prompt rule states the limit for the other tools.
+ * The bash tool description states the limit at startup; detached-promotion
+ * rewrites that sentence with the real limit through its own loadout hook.
+ * A prompt rule below states the limit for the other tools.
  */
 
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import {
   type AgentToolResult,
   createCodemodeExtension,
@@ -42,8 +37,7 @@ const DEFAULT_SECONDS = 20;
 const RULE_START = "A tool call still running after";
 const MESSAGE_TYPE = "background-codemode";
 const BUILTIN_CODEMODE = "builtin:codemode";
-const BG_BASH_SENTENCE =
-  /A foreground command with no `timeout` still running after \d+ s \(unless it starts with `sleep`\) moves to the background on its own\./;
+
 
 /**
  * Adds `-builtin:codemode` to the user's settings unless it is there, and
@@ -89,17 +83,6 @@ function readStartupSeconds(): { seconds: number; error?: string } {
     };
   }
   return { seconds: ms / 1000 };
-}
-
-const DEADLINE_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "deadline.mjs");
-
-function quote(text: string): string {
-  return `'${text.replace(/'/g, `'\\''`)}'`;
-}
-
-/** Wraps `command` so it stops after `timeout` seconds, as the `timeout` parameter would. */
-export function withDeadline(command: string, timeout: number): string {
-  return `${quote(process.execPath)} ${quote(DEADLINE_SCRIPT)} ${timeout} ${quote(command)}`;
 }
 
 /** `12.3s`, or `2m 5s` from a minute on. */
@@ -195,28 +178,12 @@ export default function (pi: ExtensionAPI) {
     noticeShown = true;
   });
 
-  /** `definition` whose loadout also gives the bash tool description the real limit. */
-  function describingLimit<T extends ToolDefinition<any, any>>(definition: T): T {
-    return {
-      ...definition,
-      prepareLoadout(loadout) {
-        const changes = definition.prepareLoadout?.(loadout);
-        const bash = changes?.descriptions?.bash ?? loadout.declared.find((tool) => tool.name === "bash")?.description;
-        if (!bash || !BG_BASH_SENTENCE.test(bash)) return changes;
-        const sentence =
-          `A foreground command still running after ${seconds} s moves to the background on its own, ` +
-          "even with `timeout` or a leading `sleep`; the timeout still ends it.";
-        return { ...changes, descriptions: { ...changes?.descriptions, bash: bash.replace(BG_BASH_SENTENCE, sentence) } };
-      },
-    };
-  }
-
   // Run Pi's codemode extension against a `pi` whose registerTool wraps the tool.
   const wrapping = new Proxy(pi, {
     get(target, key) {
       if (key === "registerTool") {
         return (tool: ToolDefinition<any, any>) =>
-          target.registerTool(tool.name !== "codemode" ? tool : describingLimit(backgrounding(tool)));
+          target.registerTool(tool.name !== "codemode" ? tool : backgrounding(tool));
       }
       const value = Reflect.get(target, key);
       return typeof value === "function" ? value.bind(target) : value;
@@ -246,26 +213,13 @@ export default function (pi: ExtensionAPI) {
     tasks.clear();
   });
 
-  pi.on("tool_call", (event) => {
-    const input = event.input as Record<string, unknown>;
-    if (event.toolName !== "bash" || !pi.getAllTools().some((tool) => tool.name === "bash_output")) return;
-    // A background call already uses `timeout` as the task deadline.
-    if (input.background || typeof input.command !== "string") return;
-    if (typeof input.timeout === "number" && input.timeout > seconds) {
-      input.command = withDeadline(input.command, input.timeout);
-      delete input.timeout;
-    } else if (/^\s*sleep(\s|$)/.test(input.command)) {
-      input.command = `:; ${input.command}`;
-    }
-  });
-
   pi.on("before_agent_start", (event, ctx) => {
     if (startup.error && !warned) {
       warned = true;
       ctx.ui.notify(startup.error, "warning");
     }
     const options = event.systemPromptOptions;
-    if (!options.selectedTools.includes("bash_output")) return;
+    if (!options.selectedTools.includes("job_output")) return;
     // A changed limit must replace the earlier rule, not sit next to it.
     options.promptGuidelines = options.promptGuidelines.filter((rule) => !rule.startsWith(RULE_START));
     options.promptGuidelines.push(
