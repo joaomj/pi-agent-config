@@ -3,9 +3,10 @@
  * default. After the limit the work continues in the background, and its
  * result arrives as a message that starts the next turn.
  *
- * - `bash`: pi-bg-bash moves a foreground command to the background after
- *   `PI_BG_BASH_PROMOTE_MS`, which it reads on every call; this extension sets
- *   it. pi-bg-bash never moves a call that sets `timeout` or a command that
+ * - `bash`: detached-promotion moves a foreground command to a detached job
+ *   after `PI_BG_BASH_PROMOTE_MS`, which it reads on every call; this extension
+ *   sets it. pi-bg-bash still serves `background: true` and `waitFor` calls
+ *   as session tasks, and it never moves a call that sets `timeout` or
  *   starts with `sleep`, so this extension moves a long `timeout` into the
  *   command (`deadline.mjs`, run by Node) and puts `:;` before `sleep`. The
  *   call keeps its deadline and still moves to the background.
@@ -18,11 +19,11 @@
  * Time spent waiting on a permission dialog is not limited; the call has
  * not started yet.
  *
- * pi-bg-bash writes its own 120 s default into the bash tool description, so
- * the codemode tool, which this extension registers, rewrites that sentence
- * with the real limit through its `prepareLoadout` hook. Pi runs that hook
- * when the active tools change, so after `/bgtimer` the description catches up
- * at the next change. A prompt rule states the limit for the other tools.
+ * The bash tool description states the limit at startup, so the codemode
+ * tool, which this extension registers, rewrites that sentence with the real
+ * limit through its `prepareLoadout` hook. Pi runs that hook when the active
+ * tools change, so after `/bgtimer` the description catches up at the next
+ * change. A prompt rule states the limit for the other tools.
  */
 
 import { dirname, join } from "node:path";
@@ -43,7 +44,7 @@ const RULE_START = "A tool call still running after";
 const MESSAGE_TYPE = "background-codemode";
 const BUILTIN_CODEMODE = "builtin:codemode";
 const BG_BASH_SENTENCE =
-  /A foreground command with no `timeout` still running after \d+ s \(unless it starts with `sleep`\) moves to the background on its own\./;
+  /A foreground command still running after [\d.]+ s moves to the background as a detached job[^.]*\./;
 
 /**
  * Adds `-builtin:codemode` to the user's settings unless it is there, and
@@ -204,7 +205,7 @@ export default function (pi: ExtensionAPI) {
         const bash = changes?.descriptions?.bash ?? loadout.declared.find((tool) => tool.name === "bash")?.description;
         if (!bash || !BG_BASH_SENTENCE.test(bash)) return changes;
         const sentence =
-          `A foreground command still running after ${seconds} s moves to the background on its own, ` +
+          `A foreground command still running after ${seconds} s moves to the background as a detached job that survives this session and ends within its fixed deadline, ` +
           "even with `timeout` or a leading `sleep`; the timeout still ends it.";
         return { ...changes, descriptions: { ...changes?.descriptions, bash: bash.replace(BG_BASH_SENTENCE, sentence) } };
       },

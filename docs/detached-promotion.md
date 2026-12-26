@@ -1,8 +1,12 @@
-# Detached promotion (design, not yet built)
+# Detached promotion (design and implementation)
 
-Status: design agreed 2026-12-24, implementation deferred. When built, this
-likely becomes its own Pi extension (replacing or wrapping `pi-bg-bash`),
-developed on this branch.
+Status: design agreed 2026-12-24; implemented 2026-12-26 as
+`extensions/detached-promotion.ts` with `extensions/detached-runner.mjs`,
+wrapping pi-bg-bash's `bash` tool. Decisions taken at implementation:
+the hard cap is a fixed 30 minutes, promotion is for terminating jobs
+only (`background: true` and `waitFor` stay pi-bg-bash session tasks), and
+finished job logs are retained for 24 hours. Codemode keeps
+foreground-limit's session-bound treatment.
 
 ## Problem
 
@@ -109,10 +113,13 @@ again.
 4. Decide pi-bg-bash's fate (keep for in-session tasks, or full replace)
    based on whether one registry can serve both.
 
-## Open questions
+## Decisions (2026-12-26)
 
-- Default hard cap: 30 min, or task-declared?
-- Should interactive/long-lived servers (dev servers) be promotable at all,
-  or is promotion only for terminating jobs? (Leaning: terminating only;
-  servers already have `background: true` + `waitFor` in pi-bg-bash.)
-- Retention window for logs of crashed-session jobs.
+- Hard cap: fixed 30 minutes, enforced by the runner
+  (`PI_DETACHED_DEADLINE_SECONDS` overrides it, for tests).
+- Promotion is for terminating jobs only; servers stay session tasks via
+  `background: true` + `waitFor` in pi-bg-bash.
+- Finished job logs and status files are pruned after 24 hours.
+- pi-bg-bash stays for session tasks; detached-promotion instantiates it
+  and wraps only its `bash` tool. Codemode stays session-bound under
+  foreground-limit, so no job is ever in two registries.
