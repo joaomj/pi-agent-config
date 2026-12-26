@@ -42,6 +42,8 @@ jobs:
             if (missing.length) { console.error("missing:", missing.join(", ")); process.exit(1); }
             console.log("all extension paths exist");
           '
+      - name: Shell scripts
+        run: shellcheck --severity=error scripts/*.sh evals/run.sh evals/tasks/*/setup.sh evals/tasks/*/check.sh ci/ai-review/*.sh
       - name: Permission policy probes
         run: scripts/check-permission-policy.sh
       - name: Eval tasks fail on their seeds
