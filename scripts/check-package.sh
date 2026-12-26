@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # Install a commit of this package into a scratch Pi directory and check that
 # it loads: every extension path exists, every bundled tool registers, no
-# extension fails, the shared rules reach the model request exactly once, a
-# bash call with a long `timeout` still passes the permission check, the
-# shipped bash policy decides each row of scripts/permission-probes.tsv as
-# expected, and the user-browser skill runs the pinned browse CLI.
+# extension fails, the shared rules reach the model request exactly once, and
+# a bash call with a long `timeout` still passes the permission check.
 #
-#   scripts/check-package.sh            check HEAD
-#   scripts/check-package.sh <commit>   check another commit
+# With --release it also checks the release-only items: the shipped bash
+# policy decides each row of scripts/permission-probes.tsv as expected, the
+# user-browser skill runs the pinned browse CLI, a second package entry trips
+# the duplicate guard, and no shipped skill has unparseable frontmatter.
+# release.sh passes --release.
+#
+#   scripts/check-package.sh            check HEAD (smoke)
+#   scripts/check-package.sh <commit>   check another commit (smoke)
+#   scripts/check-package.sh --release [commit]
 #
 # The install goes through `pi install git:...`, the same path a user takes,
 # so it needs network access for npm. Your own Pi configuration is not read or
@@ -19,6 +24,8 @@ note() { printf '==> %s\n' "$*"; }
 
 command -v pi >/dev/null 2>&1 || die "pi is required"
 repo_root="$(git rev-parse --show-toplevel)"
+FULL=0
+[[ "${1:-}" == "--release" ]] && { FULL=1; shift; }
 commit="$(git -C "${repo_root}" rev-parse --verify "${1:-HEAD}^{commit}")"
 [[ -z "$(git -C "${repo_root}" status --porcelain --untracked-files=no)" ]] \
   || note "Uncommitted changes are not checked; checking ${commit:0:7}"
@@ -128,9 +135,11 @@ note "Starting Pi with the package"
 [[ -s "${work}/request.json" ]] || { cat "${work}/run.log" >&2; die "Pi sent no model request"; }
 [[ -e "${work}/canary" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load pi-permission-system before foreground-limit in package.json"
 
+if (( FULL )); then
 [[ -s "${work}/probes.out" ]] || die "the permission probes did not run"
 awk -F'\t' '$1 != $2 { bad = 1; printf "permission probe: expected %s, got %s (rule %s): %s\n", $1, $2, $4, $3 > "/dev/stderr" } END { exit bad }' "${work}/probes.out" \
   || die "the shipped bash policy decided a probe in scripts/permission-probes.tsv differently"
+fi
 
 installed="$(dirname "$(find "${PI_CODING_AGENT_DIR}" -path '*/pi-agent-config/package.json' -not -path '*/node_modules/*' | head -n 1)")"
 node -e '
@@ -140,16 +149,19 @@ const missing = require(path.join(dir, "package.json")).pi.extensions.filter((p)
 if (missing.length) { console.error(`check-package.sh: missing extension paths: ${missing.join(", ")}`); process.exit(1); }
 ' "${installed}"
 
+if (( FULL )); then
 browse_pinned="$(node -p 'require(process.argv[1]).dependencies["@opencode/browse"]' "${installed}/package.json")"
 browse_version="$("${installed}/skills/tooling/user-browser/scripts/browse" version 2>&1)" \
   || die "scripts/browse failed: ${browse_version}"
 [[ "${browse_version}" == *"${browse_pinned}"* ]] \
   || die "scripts/browse printed '${browse_version}', expected the pinned @opencode/browse ${browse_pinned}"
+fi
 
 policy="${PI_CODING_AGENT_DIR}/extensions/pi-permission-system/config.json"
 git -C "${repo_root}" show "${commit}:permissions/pi-permission-system.json" | cmp -s "${policy}" - \
   || die "a new account did not get the shipped permission policy at ${policy}"
 
+if (( FULL )); then
 # A second entry for this package (here: the checkout added as a local path
 # alongside the git install) trips the duplicate guard, and its error names
 # the pi remove command for the extra entry.
@@ -206,6 +218,8 @@ if (problems.length > 0) {
 }
 NODEEOF
 
+fi
+
 node - "${work}/request.json" "${work}/run.log" "${repo_root}/AGENTS.md" <<'EOF'
 import { readFileSync } from "node:fs";
 const [requestPath, logPath, rulesPath] = process.argv.slice(2);
@@ -229,5 +243,9 @@ if (failures.length > 0) {
   console.error(`FAILED\n  ${failures.join("\n  ")}`);
   process.exit(1);
 }
-console.log("OK: extension paths exist, bundled tools registered, no extension errors, shared rules present once, shipped policy in place, long-timeout bash still checked, permission probes match, pinned browse CLI runs, duplicate-guard names the entries to remove");
+console.log("OK: extension paths exist, bundled tools registered, no extension errors, shared rules present once, shipped policy in place, long-timeout bash still checked");
 EOF
+
+if (( FULL )); then
+  echo "OK (release): permission probes match, pinned browse CLI runs, duplicate-guard names the entries to remove, skill frontmatter parses"
+fi

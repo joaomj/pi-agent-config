@@ -7,9 +7,10 @@
 #    the model in a message that starts the next turn.
 # 2. codemode_kill stops such a script: its pending tool call never finishes,
 #    and no completion message arrives.
-# 3. bash moves to the background with `sleep`, and with `waitFor` plus a long
-#    `timeout`, both as detached jobs. Its tool description gives the real
-#    limit, not a 120 s default.
+# 3. The built-in codemode is turned off in settings, once.
+#
+# bash promotion (including leading `sleep` and `waitFor` with a long
+# `timeout`) is covered by check-detached-promotion.sh.
 #   scripts/check-foreground-limit.sh
 #
 # Uses a scratch Pi directory; your own configuration is not read or changed.
@@ -110,19 +111,7 @@ nth 3 | grep -q 'Stopped cm-1' || die "codemode_kill: the kill did not report"
 grep -q 'Background task cm-1' "${work}/requests.jsonl" && die "codemode_kill: a killed task still reported"
 echo "OK: codemode_kill stops a background script, and it sends no completion message"
 
-# 3. bash: sleep, and waitFor with a long timeout.
-promoter="${repo_root}/extensions/detached-promotion.ts"
-run '[{"tool":"bash","args":{"command":"sleep 6"}},
-  {"tool":"bash","args":{"command":"sleep 6; echo ready","waitFor":"never printed","timeout":60}},
-  {"text":"Done."}]' bash,job_output,codemode "${promoter}"
-[[ $(grep -c 'moved to the background' "${work}/requests.jsonl") -ge 2 ]] \
-  || { nth 2 | head -c 2000 >&2; die "bash: sleep or waitFor did not move to the background"; }
-nth 1 | grep -q 'still running after 2 s moves to the background as a detached job' \
-  || die "bash: the tool description does not give the real limit"
-nth 1 | grep -q 'after 120 s' && die "bash: the tool description still gives a 120 s default"
-echo "OK: bash moves to the background with sleep, and with waitFor plus a long timeout, and its description gives the real limit"
-
-# 4. The built-in codemode is turned off once, so Pi stops warning about it.
+# 3. The built-in codemode is turned off once, so Pi stops warning about it.
 entries="$(node -p '(require(process.argv[1]).extensions ?? []).filter((e) => e === "-builtin:codemode").length' \
   "${PI_CODING_AGENT_DIR}/settings.json")"
 [[ "${entries}" == 1 ]] || die "settings: expected one '-builtin:codemode' entry after several runs, got ${entries}"

@@ -27,16 +27,14 @@
  *   for example under tmux at the operator's explicit request;
  * - writes its log and status under `$XDG_STATE_HOME/pi-detached/<id>/`
  *   (default `~/.local/state/pi-detached/`), never in the project or `/tmp`;
- * - is idempotent: submitting the same command in the same directory while
- *   its job is live returns the existing job instead of running it twice;
  * - reports its end to a live session with a backoff poll of the status
  *   file (2 s, 5 s, 15 s, then 60 s); the message carries the log tail and
  *   exit code. With no live session, the next session adopts still-running
  *   jobs and says so at start;
- * - is garbage-collected at session start, on every promotion, and every
- *   60 s in a long-lived session: finished jobs are pruned after 24 h,
- *   jobs past their deadline are killed (PID-guarded), and a job whose
- *   runner vanished with its whole group is marked failed.
+ * - is collected at session start and on every promotion: finished jobs
+ *   are pruned after 24 h, and a job whose runner vanished with its whole
+ *   group is marked failed. The runner's deadline is the only deadline
+ *   enforcement; there is no periodic sweep.
  *
  * Tools: `job_output`, `job_tasks`, `job_kill`, plus `/jobs` and
  * `ctrl+shift+b` to promote a running foreground command. Permission checks
@@ -67,6 +65,7 @@ import {
   type BashOperations,
   createBashToolDefinition,
   type ExtensionAPI,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 // Read through a namespace so a Pi without these exports falls back in
 // resolveShell instead of failing to load.
@@ -84,6 +83,16 @@ const COMPLETION_TEXT =
   "Its completion is reported automatically and starts your next turn: if nothing else is left to do, " +
   "end your turn now instead of sleeping or polling.";
 const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "detached-runner.mjs");
+const DEADLINE_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "deadline.mjs");
+
+function quote(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Wraps `command` so it stops after `timeout` seconds, as the `timeout` parameter would. */
+function withDeadline(command: string, timeout: number): string {
+  return `${quote(process.execPath)} ${quote(DEADLINE_SCRIPT)} ${timeout} ${quote(command)}`;
+}
 
 // What the agent reads of a command's output: no ANSI escape codes and no
 // control characters but newline and tab, mirroring the pipeline Pi applies
@@ -112,9 +121,7 @@ type JobStatus = {
   reason?: string | null;
   pid?: number | null;
   pgid?: number | null;
-  pidStartTime?: string;
   childPid?: number | null;
-  childStartTime?: string;
 };
 
 /** `$XDG_STATE_HOME/pi-detached`, by default `~/.local/state/pi-detached`. */
@@ -141,7 +148,11 @@ function formatRuntime(ms: number): string {
 }
 
 function jobId(cwd: string, command: string): string {
-  return createHash("sha256").update(`${cwd}\0${command}`).digest("hex").slice(0, 24);
+  // Unique per submission: the same command always runs again as a new job.
+  return createHash("sha256")
+    .update(`${cwd}\0${command}\0${Date.now()}\0${Math.random()}`)
+    .digest("hex")
+    .slice(0, 24);
 }
 
 function readStatus(dir: string): JobStatus | undefined {
@@ -211,15 +222,6 @@ function resolveJob(id: string): JobEntry {
   );
 }
 
-function procStart(pid: number): string | undefined {
-  try {
-    const text = readFileSync(`/proc/${pid}/stat`, "utf8");
-    return text.slice(text.lastIndexOf(")") + 2).split(" ")[19];
-  } catch {
-    return undefined;
-  }
-}
-
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -227,19 +229,6 @@ function alive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
-}
-
-/**
- * The PID guard: refuse to kill when the recorded leader's start time is known
- * and no longer matches, so a reused pid is never signalled. Off Linux there
- * is no start time to compare and the guard is existence only.
- */
-function guardOk(status: JobStatus): boolean {
-  if (status.pidStartTime !== undefined && status.pid) {
-    const actual = procStart(status.pid);
-    if (actual !== undefined && actual !== status.pidStartTime) return false;
-  }
-  return true;
 }
 
 function signalGroup(pgid: number, sig: string): void {
@@ -250,14 +239,6 @@ function signalGroup(pgid: number, sig: string): void {
       process.kill(pgid, sig);
     } catch {}
   }
-}
-
-/** Signal a job's group after the PID guard. Returns false when the guard refuses. */
-function guardedSignal(status: JobStatus, sig: string): boolean {
-  const pgid = status.pgid ?? status.pid;
-  if (pgid === undefined || pgid === null || !guardOk(status)) return false;
-  signalGroup(pgid, sig);
-  return true;
 }
 
 async function waitGroupGone(pgid: number, timeoutMs: number): Promise<boolean> {
@@ -271,7 +252,8 @@ async function waitGroupGone(pgid: number, timeoutMs: number): Promise<boolean> 
 
 async function killJobGroup(status: JobStatus): Promise<boolean> {
   const pgid = status.pgid ?? status.pid;
-  if (pgid === undefined || pgid === null || !guardedSignal(status, "SIGTERM")) return false;
+  if (pgid === undefined || pgid === null) return false;
+  signalGroup(pgid, "SIGTERM");
   if (!(await waitGroupGone(pgid, 1000))) {
     signalGroup(pgid, "SIGKILL");
     await waitGroupGone(pgid, 500);
@@ -388,9 +370,9 @@ export default function (pi: ExtensionAPI) {
   }
 
   /**
-   * One garbage-collection sweep. Returns the still-running jobs found, which
-   * the caller adopts (watches). The runner's own deadline is the backstop;
-   * this sweep is the second line of defense.
+   * Collect finished jobs older than the retention window and return the
+   * still-running jobs found, which the caller adopts (watches). Runs at
+   * session start and on promotion only; the runner enforces deadlines.
    */
   function collect(): JobEntry[] {
     const running: JobEntry[] = [];
@@ -410,18 +392,6 @@ export default function (pi: ExtensionAPI) {
         }
         continue;
       }
-      if (status.deadlineAt !== undefined && now > status.deadlineAt) {
-        if (guardedSignal(status, "SIGTERM")) {
-          const pgid = status.pgid ?? status.pid;
-          if (pgid !== undefined && pgid !== null) {
-            const timer = setTimeout(() => signalGroup(pgid, "SIGKILL"), 1000);
-            timer.unref?.();
-          }
-        } else if (status.pid && !alive(status.pid)) {
-          writeStatus(entry.dir, { ...status, state: "failed", reason: "runner lost", exitCode: null, endedAt: now });
-        }
-        continue;
-      }
       const pgid = status.pgid ?? status.pid;
       if (status.pid && !alive(status.pid) && (pgid === undefined || pgid === null || !alive(-pgid))) {
         writeStatus(entry.dir, { ...status, state: "failed", reason: "runner lost", exitCode: null, endedAt: now });
@@ -432,7 +402,6 @@ export default function (pi: ExtensionAPI) {
     return running;
   }
 
-  let sweepTimer: ReturnType<typeof setInterval> | undefined;
   pi.on("session_start", (_event, ctx) => {
     const running = collect();
     for (const entry of running) watchJob(entry.id);
@@ -444,44 +413,38 @@ export default function (pi: ExtensionAPI) {
         "info",
       );
     }
-    sweepTimer = setInterval(() => {
-      for (const entry of collect()) watchJob(entry.id);
-    }, 60_000);
-    sweepTimer.unref?.();
   });
 
   pi.on("session_shutdown", () => {
-    // Detached jobs keep running; only this session's watchers and sweep stop.
-    if (sweepTimer !== undefined) clearInterval(sweepTimer);
-    sweepTimer = undefined;
+    // Detached jobs keep running; only this session's watchers stop.
     for (const watch of watched.values()) if (watch.timer !== undefined) clearTimeout(watch.timer);
     watched.clear();
   });
 
   /**
-   * Start `command` under the runner as job `<id>`, or report the live job with
-   * the same id. The job directory is created as the lock, and the pending
-   * status written before the spawn, so a crash in between leaves a
-   * recognizable entry the sweep can retire.
+   * Start `command` under the runner as a new job. The pending status is
+   * written before the spawn, so a crash in between leaves a recognizable
+   * entry the next collect() can retire.
    */
   async function spawnJob(
     command: string,
     cwd: string,
     env: NodeJS.ProcessEnv | undefined,
     deadlineSec: number,
-  ): Promise<Spawned | { duplicateOf: string }> {
+  ): Promise<Spawned> {
     const startedAt = Date.now();
-    const id = jobId(cwd, command);
-    const dir = join(stateRoot(), id);
     mkdirSync(stateRoot(), { recursive: true, mode: 0o700 });
-    try {
-      mkdirSync(dir, { mode: 0o700 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const existing = readStatus(dir);
-      if (existing !== undefined && !isTerminal(existing)) return { duplicateOf: id };
-      rmSync(dir, { recursive: true, force: true });
-      mkdirSync(dir, { mode: 0o700 });
+    let id = jobId(cwd, command);
+    let dir = join(stateRoot(), id);
+    for (;;) {
+      try {
+        mkdirSync(dir, { mode: 0o700 });
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        id = jobId(cwd, command);
+        dir = join(stateRoot(), id);
+      }
     }
     const deadlineAt = startedAt + deadlineSec * 1000;
     writeStatus(dir, {
@@ -532,10 +495,9 @@ export default function (pi: ExtensionAPI) {
     return { id, dir, logPath, pid: child.pid as number, startedAt, deadlineAt };
   }
 
-  /** What one foreground call leaves behind: a promoted job, or a duplicate. */
+  /** What one foreground call leaves behind when it promotes to a job. */
   type Run = {
     job?: Spawned;
-    duplicateOf?: string;
     waitFor?: string;
     matched?: boolean;
     by?: "timer" | "shortcut" | "waitFor";
@@ -551,10 +513,6 @@ export default function (pi: ExtensionAPI) {
         const { onData, signal, timeout, env } = options;
         if (signal?.aborted) throw new Error("aborted");
         const spawned = await spawnJob(command, cwd, env, deadlineSeconds());
-        if ("duplicateOf" in spawned) {
-          run.duplicateOf = spawned.duplicateOf;
-          return { exitCode: 0 };
-        }
         const { dir, logPath, pid } = spawned;
 
         let logReadFd = openSync(logPath, "r");
@@ -657,31 +615,47 @@ export default function (pi: ExtensionAPI) {
     } satisfies BashOperations;
   }
 
-  function duplicateResult(id: string) {
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text:
-            `The same command is already running as detached job ${id}; it was not started again. ` +
-            `Read it with job_output ${id}, list jobs with job_tasks, stop it with job_kill ${id}.`,
-        },
-      ],
-      details: { job_id: id },
-    };
-  }
+  // The limit-rewriting foreground-limit used to do for bash (a long `timeout`
+  // moved into the command, `:;` before a leading `sleep`) now lives here,
+  // with the tool it applies to. Permission checks already ran on the
+  // original command (this extension loads last).
+  pi.on("tool_call", (event) => {
+    const input = event.input as Record<string, unknown>;
+    if (event.toolName !== "bash" || typeof input.command !== "string" || input.background) return;
+    if (typeof input.timeout === "number" && input.timeout > limitMs() / 1000) {
+      input.command = withDeadline(input.command, input.timeout);
+      delete input.timeout;
+    } else if (/^\s*sleep(\s|$)/.test(input.command)) {
+      input.command = `:; ${input.command}`;
+    }
+  });
 
   const builtin = createBashToolDefinition(process.cwd());
-  const limitSecs = Math.round(limitMs()) / 1000;
+  const LIMIT_SEGMENT = /still running after [\d.]+ s moves to the background as a detached job[^.]*\./;
+  const limitSegment = () =>
+    `still running after ${Math.round(limitMs()) / 1000} s moves to the background as a detached job that survives this session, ends within a fixed 30-minute limit, and reports its result automatically.`;
   const BACKGROUND_DESCRIPTION =
     "Set `background: true` for a command you expect to outlast a minute or two, such as a long build or a deploy, " +
     "when you have other work to do meanwhile or nothing to do until it ends. The call returns a job id at once; " +
     "when the command exits, a message with its exit status and last lines of output arrives and starts a turn if " +
     "you are idle, so do not sleep or poll `job_output` to wait for it. Set `waitFor` to text such as \"listening on\" " +
     "to return as soon as it appears in the output; the command then keeps running as a detached job. " +
-    `A foreground command still running after ${limitSecs} s moves to the background as a detached job that survives this session, ends within a fixed 30-minute limit, and reports its result automatically.`;
+    `A foreground command ${limitSegment()}`;
 
-  pi.registerTool({
+  /** `definition` whose loadout states the current limit, so `/bgtimer` updates it at the next tool change. */
+  function describingLimit<T extends ToolDefinition<any, any>>(definition: T): T {
+    return {
+      ...definition,
+      prepareLoadout(loadout) {
+        const changes = definition.prepareLoadout?.(loadout);
+        const bash = changes?.descriptions?.bash ?? loadout.declared.find((tool) => tool.name === "bash")?.description;
+        if (!bash || !LIMIT_SEGMENT.test(bash)) return changes;
+        return { ...changes, descriptions: { ...changes?.descriptions, bash: bash.replace(LIMIT_SEGMENT, limitSegment()) } };
+      },
+    };
+  }
+
+  pi.registerTool(describingLimit({
     ...builtin,
     description: `${builtin.description} ${BACKGROUND_DESCRIPTION}`,
     parameters: Type.Object({
@@ -715,7 +689,6 @@ export default function (pi: ExtensionAPI) {
         const cap = deadlineSeconds();
         const deadlineSec = params.timeout !== undefined ? Math.min(params.timeout, cap) : cap;
         const spawned = await spawnJob(params.command, ctx.cwd, undefined, deadlineSec);
-        if ("duplicateOf" in spawned) return duplicateResult(spawned.duplicateOf);
         watchJob(spawned.id);
         return {
           content: [
@@ -754,8 +727,6 @@ export default function (pi: ExtensionAPI) {
       if (typeof result.structuredContent?.output === "string") {
         result = { ...result, structuredContent: { ...result.structuredContent, output: sanitize(result.structuredContent.output) } };
       }
-      if (run.duplicateOf !== undefined) return duplicateResult(run.duplicateOf);
-
       if (run.job !== undefined) {
         const job = run.job;
         watchJob(job.id);
@@ -808,7 +779,7 @@ export default function (pi: ExtensionAPI) {
       }
       return result;
     },
-  });
+  }));
 
   pi.registerShortcut("ctrl+shift+b", {
     description: "Move the running foreground command to a detached job",
@@ -922,7 +893,7 @@ export default function (pi: ExtensionAPI) {
           content: [
             {
               type: "text" as const,
-              text: `Refused to stop job ${entry.id}: its process no longer matches the recorded job (pid reuse guard), or it has no live process group.`,
+              text: `Could not stop job ${entry.id}: it has no live process group recorded.`,
             },
           ],
           details: {},

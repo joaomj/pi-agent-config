@@ -27,9 +27,10 @@ log tail. `background: true` starts such a job at once and `waitFor` promotes
 when its text appears. It adds the `job_output`, `job_tasks`, and `job_kill`
 tools, the `/jobs` command, and the `ctrl+shift+b` shortcut.
 
-This package adds [`foreground-limit`](../extensions/foreground-limit.ts), which
-sets the limit to 20 seconds, applies it also to calls that set
-`timeout` or start with `sleep`, and applies it to `codemode` too. Change it with `PI_BG_BASH_PROMOTE_MS` (milliseconds) or
+`detached-promotion` also applies the limit to calls that set `timeout` or
+start with `sleep`. This package adds [`foreground-limit`](../extensions/foreground-limit.ts), which
+sets the limit to 20 seconds, applies it to `codemode` too, and sets the
+variable the limit is read from. Change it with `PI_BG_BASH_PROMOTE_MS` (milliseconds) or
 `/bgtimer <seconds>`. See [Background commands](background-commands.md).
 
 Job logs live under `$XDG_STATE_HOME/pi-detached/`, outside the project.

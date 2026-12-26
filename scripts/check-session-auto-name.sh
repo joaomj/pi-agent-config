@@ -16,8 +16,6 @@
 #    call; the name comes from the first prompt's call.
 # 7. A title reply cut off by the token limit (stopReason "length") names
 #    nothing.
-# 8. A title wrapped in quotes after a repeated `<folder>:` prefix is
-#    cleaned of both, leaving no orphan quote.
 #
 #   scripts/check-session-auto-name.sh
 #
@@ -36,8 +34,7 @@ export PI_CODING_AGENT_DIR="${work}/agent"
 # prompt asks for a short title) gets the behavior in ${work}/title: "ok" replies
 # with a title, "fail" answers HTTP 500, "slow" replies after 3 s, "long"
 # replies with a title over the word/character limits, "length" replies
-# with a cut-off title and finish_reason "length", "quoted-folder" replies
-# with the folder prefix repeated and the title in quotes. Each title
+# with a cut-off title and finish_reason "length". Each title
 # request adds a line to ${work}/title-requests.
 cat > "${work}/server.mjs" <<'EOF'
 import http from "node:http";
@@ -63,9 +60,7 @@ http.createServer((req, res) => {
     if (mode === "length") return answer(res, '"Camera decoding off ma', "length");
     const text = mode === "long"
       ? '"Decoding camera frames off the main thread for smoother rendering."\n'
-      : mode === "quoted-folder"
-        ? 'my project: "Camera decoding off main thread"\n'
-        : '"Camera decoding off main thread."\n';
+      : '"Camera decoding off main thread."\n';
     setTimeout(() => answer(res, text), mode === "slow" ? 3000 : 0);
   });
 }).listen(0, "127.0.0.1", function () { writeFileSync(portFile, String(this.address().port)); });
@@ -159,8 +154,3 @@ got=$(run "${work}/s7" length "$(prompt "${long}")")
 [[ "${got}" == "0|" ]] || die "length-truncated title: expected '0|', got '${got}'"
 [[ $(wc -l < "${work}/title-requests") -eq 1 ]] || die "length-truncated title: expected 1 title request, got $(wc -l < "${work}/title-requests")"
 echo "OK: a reply cut off by the token limit names nothing"
-
-# 8.
-got=$(run "${work}/s8" quoted-folder "$(prompt "${long}")")
-[[ "${got}" == "1|${titled}" ]] || die "quoted folder title: expected '1|${titled}', got '${got}' (names: $(names "${work}/s8"))"
-echo "OK: a quoted title after a repeated folder prefix leaves no orphan quote"

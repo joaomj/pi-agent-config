@@ -37,22 +37,10 @@ function writeStatus(patch) {
   renameSync(tmp, statusPath);
 }
 
-/** Linux process start time (field 22 of /proc/<pid>/stat), or undefined off Linux. */
-function procStart(pid) {
-  try {
-    const text = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const fields = text.slice(text.lastIndexOf(")") + 2).split(" ");
-    return fields[19];
-  } catch {
-    return undefined;
-  }
-}
-
 writeStatus({
   state: "running",
   pid: process.pid,
   pgid: process.pid,
-  pidStartTime: procStart(process.pid),
 });
 
 let reason = null;
@@ -80,7 +68,7 @@ const deadlineTimer = setTimeout(() => stop("deadline"), deadlineSeconds * 1000)
 for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => stop("killed"));
 
 child = spawn(shell, [...shellArgs, command], { stdio: "inherit" });
-writeStatus({ childPid: child.pid, childStartTime: child.pid === undefined ? undefined : procStart(child.pid) });
+writeStatus({ childPid: child.pid });
 
 child.on("error", (error) => {
   clearTimeout(deadlineTimer);

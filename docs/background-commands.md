@@ -29,21 +29,18 @@ A detached job survives this session, including closing Pi: no process
 watches Pi to kill it, and the runner enforces a fixed hard deadline of
 30 minutes, so the job ends even if no Pi session ever runs again. Its log
 and status live under `$XDG_STATE_HOME/pi-detached/<id>/` (default
-`~/.local/state/pi-detached/`), outside the project. Submitting the same
-command in the same directory while its job is live returns the existing
-job instead of running it twice.
+`~/.local/state/pi-detached/`), outside the project. Every submission
+starts a new job, even an identical command in the same directory.
 
 When a live session sees the job end, a message with the exit code and the
 log tail starts the next turn. The extension polls the status file with
 backoff (2 s, 5 s, 15 s, then 60 s). With no live session, the next session
 adopts still-running jobs, says so at start, and reports their ends.
 
-A sweep at session start, on every promotion, and every 60 s in a
-long-lived session bounds the leftovers: finished jobs are pruned after
-24 hours, and jobs past their deadline are killed — after checking that
-the recorded pid still belongs to the job, so a reused pid is never
-signalled. The runner's deadline is the backstop; the sweep is the second
-line of defense.
+At session start and on every promotion, finished jobs are pruned after
+24 hours and still-running jobs are adopted. The runner's own deadline is
+the only deadline enforcement: a job ends at its deadline even if no Pi
+session ever runs again.
 
 Every long-running shape becomes the same kind of job, servers included:
 a dev server started with `waitFor` survives closing Pi and is stopped at
@@ -52,7 +49,7 @@ outside this machinery, for example under tmux at the operator's explicit
 request. A job that starts its own session with `setsid` escapes the
 deadline kill; its status file names the main pid.
 
-`foreground-limit` still moves a `timeout` longer than the limit into the
+`detached-promotion` moves a `timeout` longer than the limit into the
 command (`node extensions/deadline.mjs N ...`) and removes the parameter,
 and it puts `:;` before a leading `sleep`, so those calls also move at the
 limit. The command still ends at its deadline. This also covers `waitFor`
@@ -101,10 +98,10 @@ and stops a job with `job_kill`.
 ## Check
 
 `scripts/check-foreground-limit.sh` runs Pi against a scripted model with a
-2-second limit and checks each row of the table above.
+2-second limit and checks the codemode rows of the table above.
 `scripts/check-detached-promotion.sh` checks promotion, survival across
-Pi exit, duplicate submission, the hard deadline, `job_kill`, and the
-garbage-collection sweep.
+Pi exit, the hard deadline, `job_kill`, and the session-start collection
+(pruning and adoption).
 
 ## Limits
 
