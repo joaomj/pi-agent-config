@@ -7,7 +7,9 @@
 # With --release it also checks the release-only items: the shipped bash
 # policy decides each row of scripts/permission-probes.tsv as expected, the
 # user-browser skill runs the pinned browse CLI, a second package entry trips
-# the duplicate guard, and no shipped skill has unparseable frontmatter.
+# the duplicate guard, no shipped skill has unparseable frontmatter, and the
+# npm tarball contains the root files extensions read at runtime at startup
+# (AGENTS.md for shared-rules; a git install would not catch a missing one).
 # release.sh passes --release.
 #
 #   scripts/check-package.sh            check HEAD (smoke)
@@ -247,5 +249,14 @@ console.log("OK: extension paths exist, bundled tools registered, no extension e
 EOF
 
 if (( FULL )); then
-  echo "OK (release): permission probes match, pinned browse CLI runs, duplicate-guard names the entries to remove, skill frontmatter parses"
+  tarball_files="$(npm pack --dry-run --json --prefix "${repo_root}" 2>/dev/null | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+entry=d[0] if isinstance(d,list) else next(iter(d.values()))
+print('\\n'.join(f['path'] for f in entry['files']))
+")"
+  for required in AGENTS.md permissions/pi-permission-system.json package.json; do
+    grep -qx "${required}" <<<"${tarball_files}" || die "npm tarball is missing ${required}; extensions read it at runtime (see files in package.json)"
+  done
+  echo "OK (release): permission probes match, pinned browse CLI runs, duplicate-guard names the entries to remove, skill frontmatter parses, npm tarball contains runtime-read files"
 fi

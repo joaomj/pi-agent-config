@@ -12,6 +12,7 @@
     "url": "git+https://github.com/joaomj/pi-agent-config.git"
   },
   "files": [
+    "AGENTS.md",
     "extensions",
     "prompts",
     "skills",
