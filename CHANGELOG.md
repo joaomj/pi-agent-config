@@ -2,6 +2,14 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.17.1] - 2026-12-27
+
+### Changed
+
+- packaging: publish to npm as @joaomj/pi-agent-config
+- swarm: ask for worker/synthesizer models on first use, save locally
+- Add /swarm prompt and document pi-subagents setup
+
 ## [v0.17.0] - 2026-12-26
 
 ### Changed
