@@ -87,7 +87,7 @@ plus your own, which it keeps in `local.json`. See
 You need Pi 1.4.0 or later, Node.js 22.19 or later, and Git.
 
 ```bash
-pi install git:github.com/joaomj/pi-agent-config@v0.17.0
+pi install npm:@joaomj/pi-agent-config@0.17.0
 ```
 
 Then restart Pi. Running sessions do not load the package.
@@ -102,15 +102,16 @@ each step and asks you where a decision is needed.
 
 ## Update and remove
 
-- Update: first run `pi list`. If `pi-agent-config` is listed from a local
-  path (a development checkout), remove that entry with
-  `pi remove <the path shown>` (add `-l` if `pi list` shows it under
-  Project packages), then install the newer tag — a local path and
-  a git install are separate entries, and having both stops Pi from starting.
-  If it is listed from git, installing a newer tag replaces it. Read
-  [CHANGELOG.md](CHANGELOG.md) first.
-- Roll back: install an older tag the same way.
-- Remove: `pi remove git:github.com/joaomj/pi-agent-config`. This also removes
+- Update: read [CHANGELOG.md](CHANGELOG.md) first, then run
+  `pi update --extensions` — it installs the newest published version.
+  First run `pi list`: if `pi-agent-config` is listed from a local path
+  (a development checkout) or from git, remove that entry with
+  `pi remove <the source shown>` (add `-l` if `pi list` shows it under
+  Project packages), then install from npm — any two entries for this
+  package stop Pi from starting.
+- Roll back: install an older published version, for example
+  `pi install npm:@joaomj/pi-agent-config@0.17.0`.
+- Remove: `pi remove npm:@joaomj/pi-agent-config`. This also removes
   the bundled packages.
 - Turn off one part: see [Turn off one part](docs/install.md#turn-off-one-part).
 

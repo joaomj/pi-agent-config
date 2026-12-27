@@ -7,7 +7,7 @@ permissions. Provider settings, MCP connections, and credentials are not shared.
 
 ## Bundled packages
 
-`pi install git:github.com/joaomj/pi-agent-config@<tag>` installs these
+`pi install npm:@joaomj/pi-agent-config` installs these
 packages as npm dependencies at the versions pinned in
 [package.json](../package.json). Do not install them separately: two copies of
 one extension register the same tool, and Pi then does not start. Turn one off

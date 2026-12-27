@@ -46,7 +46,7 @@ VERSION
 
 note "Writing ${tag} into the install commands"
 install_docs=(README.md docs/install.md)
-perl -pi -e "s#(pi-agent-config@)v[0-9]+\.[0-9]+\.[0-9]+#\${1}${tag}#g" "${install_docs[@]}"
+perl -pi -e "s#(@joaomj/pi-agent-config@)[0-9]+\.[0-9]+\.[0-9]+#\${1}${version}#g" "${install_docs[@]}"
 
 note "Updating CHANGELOG.md"
 bash scripts/update-changelog.sh "${tag}"
@@ -63,9 +63,13 @@ note "Pushing ${default_branch} and ${tag}"
 git push --quiet origin "${branch}"
 git push --quiet origin "${tag}"
 
+note "Publishing to npm"
+npm publish --access public
+
 note "Publishing the GitHub release"
 gh release create "${tag}" --title "${tag}" --generate-notes
 
 note "Released ${tag}"
-printf '  Users update with: pi install git:github.com/joaomj/pi-agent-config@%s\n' "${tag}"
+printf '  Users install with: pi install npm:@joaomj/pi-agent-config\n'
+printf '  Users update with: pi update --extensions\n'
 printf '  On a machine that also loads this package from a local path (pi list shows it), remove that entry first; having both stops Pi from starting.\n'

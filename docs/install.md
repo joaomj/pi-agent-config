@@ -26,16 +26,16 @@ the same tool.
 
 0. Check for an existing entry first: `pi list`. If `pi-agent-config` is
    already listed from a local path (a development checkout), remove that
-   entry before installing here — a local path and a git install are two
+   entry before installing here — a local path and an npm install are two
    separate entries, and having both stops Pi from starting.
 
 1. Install the package:
 
    ```bash
-   pi install git:github.com/joaomj/pi-agent-config@v0.17.0
+   pi install npm:@joaomj/pi-agent-config@0.17.0
    ```
 
-   The last line reads `Installed git:github.com/joaomj/pi-agent-config@v0.17.0`.
+   The last line reads `Installed npm:@joaomj/pi-agent-config@0.17.0`.
 
 2. Check that every extension loads:
 
@@ -135,7 +135,7 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    the same name, so an old copy hides the current version. List the copies:
 
    ```bash
-   P=~/.pi/agent/git/github.com/joaomj/pi-agent-config
+   P=~/.pi/agent/npm/node_modules/@joaomj/pi-agent-config
    cd ~/.pi/agent
    for d in $(find "$P/skills" -name SKILL.md -exec dirname {} \; | xargs -n1 basename); do find skills -type d -name "$d"; done 2>/dev/null
    for f in $(ls "$P/prompts"); do ls "prompts/$f"; done 2>/dev/null
@@ -154,7 +154,7 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
 
 9. Restart Pi.
 
-To undo the upgrade, run `pi remove git:github.com/joaomj/pi-agent-config`,
+To undo the upgrade, run `pi remove npm:@joaomj/pi-agent-config`,
 copy the files in `~/pi-agent-config-backup/` back to `~/.pi/agent/`, extract
 `user-copies.tgz` there with
 `tar xzf ~/pi-agent-config-backup/user-copies.tgz -C ~/.pi/agent`, and run
@@ -167,7 +167,7 @@ and exclude what you do not want. For example, to drop session auto-naming:
 
 ```json
 {
-  "source": "git:github.com/joaomj/pi-agent-config@v0.17.0",
+  "source": "npm:@joaomj/pi-agent-config",
   "extensions": [
     "!extensions/session-auto-name.ts"
   ]
