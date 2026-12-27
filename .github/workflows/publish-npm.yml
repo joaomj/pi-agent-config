@@ -52,8 +52,13 @@ jobs:
               console.error(`package.json is ${pkg.version}, tag is ${process.env.TAG}`);
               process.exit(1);
             }'
+      # Staged publishing (`npm stage publish`) needs npm 11.15 or newer;
+      # Node 22 ships an older npm. Staging needs no one-time code — the
+      # maintainer's approval on npmjs.com is the 2FA step.
+      - name: Use npm with staged publishing
+        run: npm install -g npm@^11.15.0
       - run: npm ci --ignore-scripts --include=dev --no-audit --no-fund
       - name: Stage on npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public
+        run: npm stage publish --access public
