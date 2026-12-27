@@ -2,6 +2,16 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.17.2] - 2026-12-27
+
+### Changed
+
+- packaging: include AGENTS.md in npm tarball, check tarball contents at release
+- ci: stage with npm stage publish instead of npm publish
+- ci: publish-npm dispatch takes a tag input
+- ci: allow manual dispatch of npm publish workflow
+- ci: stage npm publish on GitHub release
+
 ## [v0.17.1] - 2026-12-27
 
 ### Changed

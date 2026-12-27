@@ -32,10 +32,10 @@ the same tool.
 1. Install the package:
 
    ```bash
-   pi install npm:@joaomj/pi-agent-config@0.17.1
+   pi install npm:@joaomj/pi-agent-config@0.17.2
    ```
 
-   The last line reads `Installed npm:@joaomj/pi-agent-config@0.17.1`.
+   The last line reads `Installed npm:@joaomj/pi-agent-config@0.17.2`.
 
 2. Check that every extension loads:
 
