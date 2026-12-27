@@ -55,6 +55,16 @@ the same tool.
 
 3. Restart Pi. Running sessions do not load the package.
 
+4. Optional: install subagents for the `/swarm` prompt. This package does
+   not bundle `pi-subagents`, so `/swarm` fails without it:
+
+   ```bash
+   pi install npm:pi-subagents
+   ```
+
+   Skip this step if you do not use `/swarm`. See
+   [Subagents (separate install)](extensions.md#subagents-separate-install).
+
 ## Upgrade from an older version
 
 Older versions used `install.sh`, which installed each package separately,
@@ -88,7 +98,9 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    entry also removes any filter such as `"extensions": []` that turned off
    its extensions.
 
-   The package bundles `@gotgenes/pi-permission-system`, so a separate
+   Do not remove `npm:pi-subagents` if `pi list` shows it. This package
+   does not bundle it, and `/swarm` needs it. The package bundles
+   `@gotgenes/pi-permission-system`, so a separate
    entry for it would register a second copy of its tools; remove it as
    listed above. Remove `npm:pi-browser-use`:
    the bundled `user-browser` skill replaces it.

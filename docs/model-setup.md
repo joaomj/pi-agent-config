@@ -16,8 +16,20 @@ Interactive cycling (`Ctrl+P`, `/scoped-models`) covers the models in
 
 - Muse Ember 1.1 (`opencode-go`): the default.
 - DeepSeek V4.1 Flash (`opencode-go`).
-- Kimi K3.1 Pro (`opencode-go`).
+- Kimi K3.2 Flash (`opencode-go`).
 - Gemini Helium (`openrouter`).
+
+## Swarm roles
+
+The [`/swarm`](../prompts/swarm.md) prompt assigns two of these models fixed
+roles. DeepSeek V4.1 Flash workers fan out in parallel over disjoint lenses
+of a hard problem. Kimi K3.2 Flash runs once as the synthesizer and reads
+only the workers' saved findings. OpenCode Go draws every model from one
+shared allowance, with a 5-hour cap of 20% of the monthly allowance. The
+[Go page](https://opencode.ai/docs/console/go) estimates about 43,300
+DeepSeek requests per 5 hours on the base plan against about 2,650 for Kimi,
+if you use only that one model. That gap is the point: breadth runs on
+DeepSeek, and the single Kimi pass is the scarce spend.
 
 ## Shared limits
 

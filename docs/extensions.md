@@ -107,6 +107,22 @@ until a task loads the skill. An optional local MCP entry
 [user-browser skill](../skills/tooling/user-browser/SKILL.md#the-same-browser-over-mcp-optional-local-config);
 it is local config, not part of this package.
 
+### Subagents (separate install)
+
+[`pi-subagents`](https://www.npmjs.com/package/pi-subagents) is not bundled
+in this package. Install it separately if you want the
+[`/swarm`](../prompts/swarm.md) prompt:
+
+```bash
+pi install npm:pi-subagents
+```
+
+It gives the agent `subagent` tools that spawn child sessions, each with its
+own model override. Installing it only loads the tools. Nothing spawns until
+you ask, and `/swarm` is the only prompt here that asks. The prompt assigns
+`opencode-go/deepseek-v4.1-flash` to the workers and
+`opencode-go/kimi-k3.2-flash` to the one synthesizer.
+
 ## Evaluated and not installed
 
 These were reviewed and deliberately left out. Reasons are recorded so the

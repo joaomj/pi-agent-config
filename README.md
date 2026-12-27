@@ -68,7 +68,12 @@ My rules, prompt templates, skills, and extensions for the
   when you ask for one. The [`/address-review`](prompts/address-review.md)
   prompt takes a review comment URL, fixes its findings on the PR branch,
   commits and pushes, and posts a comment answering any questions the review
-  asked.
+  asked. The [`/swarm`](prompts/swarm.md) prompt fans a hard problem out to
+  parallel workers on `deepseek-v4.1-flash` and synthesizes their findings
+  with `kimi-k3.2-flash`. It needs
+  [`pi-subagents`](https://www.npmjs.com/package/pi-subagents) installed
+  separately, as [Extensions in use](docs/extensions.md#subagents-separate-install)
+  describes. A swarm runs only when you type `/swarm`.
 
 The package does not change your providers, models, or MCP servers. It does
 write your permission policy: the [shipped rules](permissions/pi-permission-system.json)
