@@ -9,15 +9,21 @@ name: Publish to npm (staged)
 on:
   release:
     types: [published]
-  # Manual recovery: dispatch on the release tag when the release event
-  # did not fire (for example, the release predates this workflow).
+  # Manual recovery: dispatch from the default branch with the tag to
+  # publish when the release event did not fire (for example, the release
+  # predates this workflow or its event policy).
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to publish, e.g. v0.17.1
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: publish-npm-${{ github.event.release.tag_name || github.ref_name }}
+  group: publish-npm-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -27,6 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -35,7 +42,7 @@ jobs:
           cache: npm
       - name: Tag and package.json versions match
         env:
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
         run: |
           node -e '
             const fs = require("fs");
