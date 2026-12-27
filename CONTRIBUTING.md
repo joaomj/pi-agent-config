@@ -29,4 +29,6 @@ Code review happens on pull requests before merge (`.github/workflows/ai-review.
 there is no release review gate. `HEAD` must equal `origin/main`. The script
 sets the version, writes the new tag into the install commands in `README.md`
 and `docs/install.md`, regenerates `CHANGELOG.md`, runs the package check,
-commits, signs the tag, and publishes the release.
+commits, signs the tag, and publishes the release. Publishing the GitHub
+release triggers `.github/workflows/publish-npm.yml`, which stages the
+version on npm; approving the staged package on npmjs.com makes it live.

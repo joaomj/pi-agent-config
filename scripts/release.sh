@@ -63,13 +63,11 @@ note "Pushing ${default_branch} and ${tag}"
 git push --quiet origin "${branch}"
 git push --quiet origin "${tag}"
 
-note "Publishing to npm"
-npm publish --access public
-
-note "Publishing the GitHub release"
+note "Publishing the GitHub release (this triggers the staged npm publish)"
 gh release create "${tag}" --title "${tag}" --generate-notes
 
 note "Released ${tag}"
 printf '  Users install with: pi install npm:@joaomj/pi-agent-config\n'
 printf '  Users update with: pi update --extensions\n'
+printf '  Approve the staged npm package on npmjs.com to make it live.\n'
 printf '  On a machine that also loads this package from a local path (pi list shows it), remove that entry first; having both stops Pi from starting.\n'

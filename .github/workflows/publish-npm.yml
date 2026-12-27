@@ -1,0 +1,49 @@
+name: Publish to npm (staged)
+
+# A published GitHub release stages the matching version on npm.
+# The NPM_TOKEN secret must be a granular npm token with the staged
+# publishing permission for @joaomj/pi-agent-config: the publish below
+# creates a staged package, and the maintainer approves (or rejects) it
+# on npmjs.com. Approval is the human gate; nothing goes live without it.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-npm-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+      - name: Tag and package.json versions match
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const want = process.env.TAG.replace(/^v/, "");
+            if (pkg.version !== want) {
+              console.error(`package.json is ${pkg.version}, tag is ${process.env.TAG}`);
+              process.exit(1);
+            }'
+      - run: npm ci --ignore-scripts --include=dev --no-audit --no-fund
+      - name: Stage on npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
