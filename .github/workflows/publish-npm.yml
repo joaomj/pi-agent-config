@@ -9,12 +9,15 @@ name: Publish to npm (staged)
 on:
   release:
     types: [published]
+  # Manual recovery: dispatch on the release tag when the release event
+  # did not fire (for example, the release predates this workflow).
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: publish-npm-${{ github.event.release.tag_name }}
+  group: publish-npm-${{ github.event.release.tag_name || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -32,7 +35,7 @@ jobs:
           cache: npm
       - name: Tag and package.json versions match
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
           node -e '
             const fs = require("fs");
