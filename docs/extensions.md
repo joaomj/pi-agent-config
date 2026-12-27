@@ -119,9 +119,13 @@ pi install npm:pi-subagents
 
 It gives the agent `subagent` tools that spawn child sessions, each with its
 own model override. Installing it only loads the tools. Nothing spawns until
-you ask, and `/swarm` is the only prompt here that asks. The prompt assigns
-`opencode-go/deepseek-v4.1-flash` to the workers and
-`opencode-go/kimi-k3.2-flash` to the one synthesizer.
+you ask, and `/swarm` is the only prompt here that asks. The prompt decides
+no model itself: on first use it offers the user's scoped models (the
+`enabledModels` of their Pi installation) as the choices for workers and
+synthesizer, asks the user to pick, and saves the picks in `swarm.json` in
+the agent dir. Each machine keeps its own file, outside this package, so
+different model sets per computer need no package change — edit or delete
+the file to change the picks.
 
 ## Evaluated and not installed
 

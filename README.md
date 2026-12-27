@@ -69,8 +69,10 @@ My rules, prompt templates, skills, and extensions for the
   prompt takes a review comment URL, fixes its findings on the PR branch,
   commits and pushes, and posts a comment answering any questions the review
   asked. The [`/swarm`](prompts/swarm.md) prompt fans a hard problem out to
-  parallel workers on `deepseek-v4.1-flash` and synthesizes their findings
-  with `kimi-k3.2-flash`. It needs
+  parallel workers and synthesizes their findings in one strong pass. It
+  hardcodes no models: on first use it asks which of the user's scoped
+  models should work and synthesize, and saves the choices in a local
+  `swarm.json` (one per machine, easy to edit or delete). It needs
   [`pi-subagents`](https://www.npmjs.com/package/pi-subagents) installed
   separately, as [Extensions in use](docs/extensions.md#subagents-separate-install)
   describes. A swarm runs only when you type `/swarm`.

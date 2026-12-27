@@ -21,15 +21,19 @@ Interactive cycling (`Ctrl+P`, `/scoped-models`) covers the models in
 
 ## Swarm roles
 
-The [`/swarm`](../prompts/swarm.md) prompt assigns two of these models fixed
-roles. DeepSeek V4.1 Flash workers fan out in parallel over disjoint lenses
-of a hard problem. Kimi K3.2 Flash runs once as the synthesizer and reads
-only the workers' saved findings. OpenCode Go draws every model from one
-shared allowance, with a 5-hour cap of 20% of the monthly allowance. The
-[Go page](https://opencode.ai/docs/console/go) estimates about 43,300
-DeepSeek requests per 5 hours on the base plan against about 2,650 for Kimi,
-if you use only that one model. That gap is the point: breadth runs on
-DeepSeek, and the single Kimi pass is the scarce spend.
+The [`/swarm`](../prompts/swarm.md) prompt hardcodes no model. On first use
+it asks which of that machine's scoped models should be the workers and
+which the synthesizer, and saves the picks in `swarm.json` in the agent
+dir; edit or delete that file to change them. This maintainer's picks in
+that file are DeepSeek V4.1 Flash as workers and Kimi K3.2 Flash as the
+synthesizer — workers fan out in parallel over disjoint lenses, and the
+synthesizer runs once and reads only their saved findings. The reasoning
+is OpenCode Go's shared allowance, with a 5-hour cap of 20% of the monthly
+allowance: the [Go page](https://opencode.ai/docs/console/go) estimates
+about 43,300 DeepSeek requests per 5 hours on the base plan against about
+2,650 for Kimi, if you use only that one model. That gap is the point:
+breadth runs on the plentiful model, and the single synthesis pass is the
+scarce spend.
 
 ## Shared limits
 
