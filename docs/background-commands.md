@@ -32,15 +32,18 @@ and status live under `$XDG_STATE_HOME/pi-detached/<id>/` (default
 `~/.local/state/pi-detached/`), outside the project. Every submission
 starts a new job, even an identical command in the same directory.
 
-When a live session sees the job end, a message with the exit code and the
-log tail starts the next turn. The extension polls the status file with
-backoff (2 s, 5 s, 15 s, then 60 s). With no live session, the next session
-adopts still-running jobs, says so at start, and reports their ends.
+When the session that started the job sees it end, a message with the exit
+code and the log tail starts the next turn. The extension polls the status
+file with backoff (2 s, 5 s, 15 s, then 60 s). Each job records the session
+that started it. If that session is closed and later reopened, it adopts
+its still-running jobs, says so at start, and reports their ends. A
+different session never inherits a job: no notice at start and no
+completion message in the middle of unrelated work. The job still runs to
+completion, and its output remains available on request (below).
 
 At session start and on every promotion, finished jobs are pruned after
-24 hours and still-running jobs are adopted. The runner's own deadline is
-the only deadline enforcement: a job ends at its deadline even if no Pi
-session ever runs again.
+24 hours. The runner's own deadline is the only deadline enforcement: a
+job ends at its deadline even if no Pi session ever runs again.
 
 Every long-running shape becomes the same kind of job, servers included:
 a dev server started with `waitFor` survives closing Pi and is stopped at
@@ -102,7 +105,8 @@ and stops a job with `job_kill`.
 2-second limit and checks the codemode rows of the table above.
 `scripts/check-detached-promotion.sh` checks promotion, survival across
 Pi exit, the hard deadline, `job_kill`, and the session-start collection
-(pruning and adoption).
+(pruning, silence in a new session, adoption when the starting session
+is reopened).
 
 ## Limits
 
