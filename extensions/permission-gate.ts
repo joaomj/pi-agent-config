@@ -1,0 +1,537 @@
+/**
+ * The package's own permission gate: allow, ask, or deny every tool call
+ * before it runs, from the shipped policy plus this account's overrides.
+ *
+ * Replaces the former third-party permission add-on, deliberately smaller:
+ *
+ * - The shipped policy (`permissions/permission-gate.json`, merged over the
+ *   account's `local.json` by `permission-policy.ts` into `config.json`)
+ *   decides by last matching pattern per surface. The default is **ask**:
+ *   a surface or command no rule matches prompts. Broad allow rules sit
+ *   early in the shipped bash rules, denies and asks after them, and narrow
+ *   allow exceptions last, so e.g. commits are silent while `git add -A`
+ *   is denied and `chmod +x` is allowed but other `chmod` asks.
+ * - Bash commands are split into units on top-level `&&`, `||`, `;`, `|`
+ *   and `&`; each unit is judged on its own, after stripping leading
+ *   assignments and wrappers (`env FOO=1`, `time`, `timeout 30`, `nice`)
+ *   and `git` global options (`git -C <dir> push` judges as `git push`).
+ *   Command substitutions are judged too. Path arguments (including
+ *   redirect targets) are judged against the `path` rules, so a credential
+ *   file named anywhere in a command is denied whatever the command is.
+ * - An "ask" prompts once for the whole call: `y` yes once, `s` yes for
+ *   the suggested patterns for this session, `n` no, `r` no with a reason
+ *   (the reason is returned to the agent so it can change approach).
+ *   One press commits; there is no double-press confirmation. Without a
+ *   UI an "ask" is denied with a reason saying so.
+ * - Other extensions can allow asking units without a prompt through
+ *   `registerAuthorizer` on the service this extension publishes at
+ *   `Symbol.for("@joaomj/pi-agent-config:permission-gate")` (the ticket
+ *   harness's worktree link is the current user). Details carry the
+ *   normalized unit, the original command, and whether a `cd` preceded
+ *   the unit, so a link never has to guess about chains.
+ *
+ * Prompts and their answers are appended to a review log under the gate's
+ * directory (`logs/pi-permission-gate-review.jsonl`), in the shape the
+ * session-mining tool already reads.
+ *
+ * `checkPermission(surface, value)` is published for the ticket harness's
+ * done-command check and for `scripts/check-permission-policy.sh`.
+ */
+
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Input, matchesKey } from "@earendil-works/pi-tui";
+
+export const GATE_KEY = Symbol.for("@joaomj/pi-agent-config:permission-gate");
+
+type Action = "allow" | "ask" | "deny";
+type Rule = Action | { action: Action; reason?: string };
+type Rules = Record<string, Rule>;
+type Policy = { permission?: Record<string, Rule | Rules> };
+
+export interface GateCheck {
+  state: Action;
+  matchedPattern?: string;
+  reason?: string;
+}
+
+export interface AuthorizerDetails {
+  toolName: string;
+  surface: string;
+  /** The normalized unit being judged. */
+  command: string;
+  unit: string;
+  /** The full command as issued. */
+  originalCommand: string;
+  toolCallId: string;
+  forwarding: boolean;
+  /** True when an earlier unit in this command was a `cd`. */
+  hasPrecedingCd: boolean;
+}
+
+type Authorizer = (details: AuthorizerDetails) => Promise<{ kind: "allow" } | { kind: "defer" }> | { kind: "allow" } | { kind: "defer" };
+
+export interface GateService {
+  checkPermission: (surface: string, value: string) => GateCheck;
+  registerAuthorizer: (name: string, fn: Authorizer) => () => void;
+}
+
+const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+const PATTERN_CACHE = new Map<string, RegExp>();
+
+function glob(pattern: string): RegExp {
+  let re = PATTERN_CACHE.get(pattern);
+  if (!re) {
+    const body = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+    re = new RegExp(`^${body}$`, "s");
+    PATTERN_CACHE.set(pattern, re);
+  }
+  return re;
+}
+
+function readPolicyFile(path: string): Policy | undefined {
+  if (!existsSync(path)) return undefined;
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as Policy;
+  } catch (error) {
+    throw new Error(`permission-gate: ${path} is not valid JSON; fix or remove it. ${(error as Error).message}`);
+  }
+}
+
+function loadPolicy(): Policy {
+  const generated = readPolicyFile(join(AGENT_DIR, "extensions", "permission-gate", "config.json"));
+  if (generated) return generated;
+  const shipped = readPolicyFile(join(dirname(dirname(fileURLToPath(import.meta.url))), "permissions", "permission-gate.json"));
+  if (!shipped) throw new Error("permission-gate: the shipped policy is missing; reinstall the package.");
+  const local = readPolicyFile(join(AGENT_DIR, "extensions", "permission-gate", "local.json"));
+  if (!local?.permission || !shipped.permission) return shipped;
+  const permission: Record<string, Rule | Rules> = { ...shipped.permission };
+  for (const [surface, rules] of Object.entries(local.permission)) {
+    const base = permission[surface];
+    permission[surface] = rules && typeof rules === "object" && base && typeof base === "object"
+      ? { ...base, ...rules }
+      : rules;
+  }
+  return { permission };
+}
+
+function ruleState(rule: Rule, pattern: string): GateCheck {
+  return typeof rule === "string"
+    ? { state: rule, matchedPattern: pattern }
+    : { state: rule.action, matchedPattern: pattern, reason: rule.reason };
+}
+
+/** Last matching pattern in a rule map wins; no match is the default: ask. */
+function matchMap(rules: Rules | undefined, values: string[]): GateCheck {
+  let found: GateCheck | undefined;
+  for (const [pattern, rule] of Object.entries(rules ?? {})) {
+    if (values.some((value) => glob(pattern).test(value))) found = ruleState(rule, pattern);
+  }
+  return found ?? { state: "ask", matchedPattern: "*" };
+}
+
+/** A surface entry as a rule map, unless it is one bare rule for the whole surface. */
+function asMap(entry: Rule | Rules | undefined): Rules | undefined {
+  if (!entry || typeof entry === "string") return undefined;
+  if ("action" in entry && typeof entry.action === "string") return undefined;
+  return entry as Rules;
+}
+
+function matchSurface(policy: Policy, surface: string, value: string): GateCheck {
+  const perm = policy.permission ?? {};
+  const entry = perm[surface];
+  if (typeof entry === "string") return ruleState(entry, "*");
+  const map = asMap(entry);
+  if (map) {
+    // MCP tool names arrive prefixed by server (`mcp__slack__send_message`);
+    // the rules name both the full string and the bare tool (`get*`).
+    const values = surface === "mcp"
+      ? [...new Set([value, value.split("__").pop() ?? value, value.replace(/^mcp__[^_]+__/, "")])]
+      : [value];
+    return matchMap(map, values);
+  }
+  if (entry) return ruleState(entry as Rule, "*");
+  const star = perm["*"];
+  if (typeof star === "string") return ruleState(star, "*");
+  const starMap = asMap(star);
+  if (starMap) return matchMap(starMap, [value]);
+  if (star) return ruleState(star as Rule, "*");
+  return { state: "ask", matchedPattern: "*" };
+}
+
+/** Expand a leading `~/` or `~` for path matching, keeping the raw form too. */
+function pathVariants(value: string): string[] {
+  const trimmed = value.trim().replace(/^["']|["']$/g, "");
+  const expanded = trimmed === "~" ? homedir() : trimmed.startsWith("~/") ? join(homedir(), trimmed.slice(2)) : trimmed;
+  return expanded === trimmed ? [trimmed] : [trimmed, expanded];
+}
+
+function checkPath(policy: Policy, value: string): GateCheck {
+  const entry = policy.permission?.path;
+  if (typeof entry === "string") return ruleState(entry, "*");
+  const map = asMap(entry);
+  if (!map) return entry ? ruleState(entry as Rule, "*") : { state: "allow" };
+  return matchMap(map, pathVariants(value));
+}
+
+/** Split on top-level shell separators, respecting quotes and nesting. */
+function splitTopLevel(command: string): string[] {
+  const units: string[] = [];
+  let current = "", quote: string | undefined, depth = 0;
+  const flush = () => { if (current.trim()) units.push(current.trim()); current = ""; };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      current += ch;
+      if (ch === quote && command[i - 1] !== "\\") quote = undefined;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; current += ch; continue; }
+    if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    if (depth === 0) {
+      if (ch === "\n" || ch === ";") { flush(); continue; }
+      if (ch === "&" && command[i + 1] === "&") { flush(); i++; continue; }
+      if (ch === "|" && command[i + 1] === "|") { flush(); i++; continue; }
+      if (ch === "&") { flush(); continue; }
+      if (ch === "|") { flush(); continue; }
+    }
+    current += ch;
+  }
+  flush();
+  return units;
+}
+
+/** Drop here-doc bodies: the first line stays, the body cannot be mistaken for commands. */
+function stripHeredocs(command: string): string {
+  const lines = command.split("\n");
+  const out: string[] = [];
+  let delimiter: string | undefined;
+  for (const line of lines) {
+    if (delimiter) {
+      if (line.trim() === delimiter) delimiter = undefined;
+      continue;
+    }
+    const match = line.match(/<<-?\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?/);
+    if (match) delimiter = match[1];
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+/** Inner commands of `$(...)` and backticks, judged beside the outer unit. */
+function substitutionUnits(command: string): string[] {
+  const out: string[] = [];
+  for (const match of command.matchAll(/\$\(([^()]*(?:\(([^()]*)\)[^()]*)*)\)/g)) out.push(match[0].slice(2, -1));
+  for (const match of command.matchAll(/`([^`]*)`/g)) out.push(match[1]);
+  return out;
+}
+
+/** Tokenize respecting single/double quotes; quote characters are dropped. */
+function tokenize(text: string): string[] {
+  const tokens: string[] = [];
+  let current = "", quote: string | undefined, escaped = false;
+  const flush = () => { if (current !== "") { tokens.push(current); current = ""; } };
+  for (const ch of text) {
+    if (escaped) { current += ch; escaped = false; continue; }
+    if (ch === "\\" && quote !== "'") { escaped = true; continue; }
+    if (quote) { if (ch === quote) quote = undefined; else current += ch; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (/\s/.test(ch)) { flush(); continue; }
+    current += ch;
+  }
+  flush();
+  return tokens;
+}
+
+const GIT_ARG_OPTIONS = new Set(["-C", "-c", "--config-env", "--git-dir", "--namespace", "--super-prefix", "--work-tree"]);
+
+/** Normalize one unit for matching: wrappers and `git` global options removed. */
+function normalizeUnit(raw: string): string {
+  let text = raw.trim();
+  // Leading assignments and transparent wrappers, repeatedly.
+  for (;;) {
+    const next = text
+      .replace(/^[A-Za-z_][A-Za-z0-9_]*=\S+\s+/, "")
+      .replace(/^env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+/, "")
+      .replace(/^command\s+/, "")
+      .replace(/^time\s+/, "")
+      .replace(/^nice\s+(?:-n\s+\S+\s+|--adjustment=\S+\s+)?/, "")
+      .replace(/^timeout\s+(?:--signal=\S+\s+|-\S+\s+|\S+\s+)+?(?=[A-Za-z_\/])/, "")
+      .replace(/^stdbuf\s+-\S+\s+/, "");
+    if (next === text) break;
+    text = next.trim();
+  }
+  const tokens = tokenize(text.replace(/^\((.*)\)$/, "$1"));
+  if (tokens.length === 0) return "";
+  // An absolute or pathed executable judges as its basename.
+  if (tokens[0].includes("/")) tokens[0] = basename(tokens[0]);
+  if (tokens[0] === "git") {
+    let i = 1;
+    while (i < tokens.length && tokens[i].startsWith("-") && tokens[i] !== "--") {
+      const token = tokens[i];
+      i += GIT_ARG_OPTIONS.has(token) && !token.includes("=") ? 2 : 1;
+    }
+    if (tokens[i] === "--") i++;
+    return ["git", ...tokens.slice(i)].join(" ");
+  }
+  return tokens.join(" ");
+}
+
+/** Path arguments inside a unit (including redirect targets) that the path rules judge. */
+function pathChecks(policy: Policy, unit: string): GateCheck[] {
+  const out: GateCheck[] = [];
+  for (const token of tokenize(unit)) {
+    const candidate = token.replace(/^[<>]+/, "").replace(/[;|&]+$/, "");
+    if (!candidate || candidate.startsWith("-") || candidate.includes("://")) continue;
+    const pathy = candidate.includes("/") || candidate.startsWith("~") || /\.(env|pem|key|p12|pfx|ppk|p8|jks|keystore|npmrc|pypirc|netrc|authinfo)$/.test(candidate) || candidate.includes("id_rsa") || candidate.includes("id_ed25519") || candidate.includes("auth.json");
+    if (!pathy) continue;
+    const check = checkPath(policy, candidate);
+    if (check.state !== "allow") out.push(check);
+  }
+  return out;
+}
+
+interface BashUnit {
+  raw: string;
+  normalized: string;
+  check: GateCheck;
+  hasPrecedingCd: boolean;
+}
+
+function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overall: GateCheck; askUnits: BashUnit[] } {
+  const raws = [...splitTopLevel(stripHeredocs(command)), ...substitutionUnits(command)];
+  const bashMap = asMap(policy.permission?.bash);
+  let seenCd = false;
+  const units: BashUnit[] = [];
+  for (const raw of raws) {
+    const normalized = normalizeUnit(raw);
+    if (!normalized) continue;
+    const isCd = normalized === "cd" || normalized.startsWith("cd ");
+    const unit: BashUnit = {
+      raw: raw.trim(),
+      normalized,
+      check: matchMap(bashMap, [normalized]),
+      hasPrecedingCd: seenCd && !isCd,
+    };
+    if (isCd) seenCd = true;
+    // A credential path named anywhere denies (or asks) regardless of the command.
+    for (const pathCheck of pathChecks(policy, normalized)) {
+      if (pathCheck.state === "deny") { unit.check = { ...pathCheck, reason: pathCheck.reason ?? `Path ${pathCheck.matchedPattern ?? ""} is denied.` }; break; }
+      if (pathCheck.state === "ask" && unit.check.state === "allow") unit.check = pathCheck;
+    }
+    units.push(unit);
+  }
+  const denied = units.find((u) => u.check.state === "deny");
+  const askUnits = units.filter((u) => u.check.state === "ask");
+  const overall: GateCheck = denied
+    ? { state: "deny", matchedPattern: denied.check.matchedPattern, reason: denied.check.reason ?? `Denied by rule ${denied.check.matchedPattern ?? "*"}: ${denied.normalized}` }
+    : askUnits.length
+      ? { state: "ask", matchedPattern: askUnits[0].check.matchedPattern, reason: askUnits[0].check.reason }
+      : { state: "allow", matchedPattern: units[0]?.check.matchedPattern };
+  return { units, overall, askUnits };
+}
+
+/** The pattern a session approval for this unit grants. */
+function suggestPattern(unit: BashUnit): string {
+  const tokens = unit.normalized.split(/\s+/).filter(Boolean);
+  const matched = unit.check.matchedPattern;
+  if (matched && matched !== "*" && !matched.includes("-*")) return matched;
+  const [head, sub] = tokens;
+  if (!head) return "*";
+  const twoWord = new Set(["git", "gh", "npm", "yarn", "pnpm", "cargo", "docker", "kubectl", "helm", "apt", "apt-get", "uv", "pip", "pip3", "brew", "make", "terraform", "gcloud", "az", "aws"]);
+  if (twoWord.has(head) && sub && !sub.startsWith("-")) return `${head} ${sub}*`;
+  if (head.includes(".")) return `*${head}*`;
+  return `${head} *`;
+}
+
+type PromptAnswer = { kind: "yes" } | { kind: "session" } | { kind: "deny"; reason?: string };
+
+/** The interactive prompt: one press per choice in the TUI, a select elsewhere. */
+async function promptUser(ctx: ExtensionContext, title: string, askUnits: BashUnit[], patterns: string[]): Promise<PromptAnswer> {
+  const options = [
+    { value: "yes" as const, key: "y", label: "Yes, once" },
+    { value: "session" as const, key: "s", label: `Yes, for this session: ${patterns.join(", ")}` },
+    { value: "deny" as const, key: "n", label: "No" },
+    { value: "reason" as const, key: "r", label: "No, provide reason" },
+  ];
+  const detail = askUnits.map((u) => `$ ${u.normalized}`).join("\n");
+  const finishReason = async (): Promise<PromptAnswer> =>
+    ({ kind: "deny", reason: (await ctx.ui.input("Reason for denying", "Tell the agent why"))?.trim() || undefined });
+
+  if (ctx.mode !== "tui") {
+    if (!ctx.hasUI) return { kind: "deny", reason: "This command needs approval, but no interactive prompt is available here; run it in an interactive session." };
+    const picked = await ctx.ui.select(`${title}\n${detail}`, options.map((o) => o.label));
+    const option = options.find((o) => o.label === picked);
+    if (!option || option.value === "deny") return { kind: "deny" };
+    return option.value === "reason" ? finishReason() : ({ kind: option.value } as PromptAnswer);
+  }
+
+  const custom = await ctx.ui.custom<PromptAnswer | undefined>((tui, theme, _kb, done) => {
+    let selected = 0;
+    let reasonInput: Input | undefined;
+    const component = {
+      render(width: number): string[] {
+        if (reasonInput) return ["Reason for denying (Enter to send, Esc for No):", ...reasonInput.render(width)];
+        const lines = [theme.fg("warning", title), ...detail.split("\n").map((l) => theme.fg("dim", l.slice(0, Math.max(20, width))))];
+        options.forEach((option, i) => {
+          const marker = i === selected ? "▶" : " ";
+          lines.push(`${marker} (${option.key}) ${option.label}`);
+        });
+        lines.push(theme.fg("dim", "y/s/n/r, arrows to move, Enter to choose — one press commits"));
+        return lines;
+      },
+      invalidate() { reasonInput?.invalidate(); },
+      handleInput(data: string) {
+        if (reasonInput) {
+          if (matchesKey(data, "escape")) { reasonInput = undefined; tui.requestRender(); return; }
+          if (matchesKey(data, "enter")) { done({ kind: "deny", reason: reasonInput.getValue().trim() || undefined }); return; }
+          reasonInput.handleInput(data);
+          tui.requestRender();
+          return;
+        }
+        const byKey = options.find((o) => o.key === data.toLowerCase());
+        const choose = (value: typeof options[number]["value"]) => {
+          if (value === "reason") { reasonInput = new Input(); tui.requestRender(); return; }
+          done(value === "deny" ? { kind: "deny" } : ({ kind: value } as PromptAnswer));
+        };
+        if (byKey) { choose(byKey.value); return; }
+        if (matchesKey(data, "down") || data === "j") selected = Math.min(options.length - 1, selected + 1);
+        else if (matchesKey(data, "up") || data === "k") selected = Math.max(0, selected - 1);
+        else if (matchesKey(data, "enter")) { choose(options[selected].value); return; }
+        else if (matchesKey(data, "escape")) { done({ kind: "deny" }); return; }
+        else return;
+        tui.requestRender();
+      },
+    };
+    return component;
+  });
+  if (!custom) return { kind: "deny" };
+  return custom;
+}
+
+export default function (pi: ExtensionAPI) {
+  const policy = loadPolicy();
+  const authorizers = new Map<string, Authorizer>();
+  const sessionPatterns = new Set<string>();
+  const sessionTools = new Set<string>();
+  const reviewLog = join(AGENT_DIR, "extensions", "permission-gate", "logs", "pi-permission-gate-review.jsonl");
+  const logReview = (row: Record<string, unknown>) => {
+    try {
+      mkdirSync(dirname(reviewLog), { recursive: true });
+      appendFileSync(reviewLog, `${JSON.stringify({ timestamp: new Date().toISOString(), ...row })}\n`);
+    } catch { /* the review log must never block or fail a tool call */ }
+  };
+
+  const service: GateService = {
+    checkPermission(surface, value) {
+      if (surface === "bash" || surface === "powershell") return bashUnits(policy, value).overall;
+      if (surface === "path") return checkPath(policy, value);
+      return matchSurface(policy, surface, value);
+    },
+    registerAuthorizer(name, fn) {
+      authorizers.set(name, fn);
+      return () => { if (authorizers.get(name) === fn) authorizers.delete(name); };
+    },
+  };
+  (globalThis as Record<symbol, unknown>)[GATE_KEY] = service;
+
+  const sessionCovers = (surface: string, value: string, unit?: BashUnit) =>
+    surface === "bash" && unit
+      ? [...sessionPatterns].some((pattern) => glob(pattern).test(unit.normalized))
+      : sessionTools.has(`${surface}:${value}`);
+
+  pi.on("tool_call", async (event, ctx) => {
+    const tool = event.toolName;
+    const input = event.input as Record<string, unknown>;
+    // The gate's own plumbing and the agent's question tool are never gated;
+    // codemode is gated through the nested calls it makes.
+    if (["codemode", "ask_user", "job_output", "job_tasks", "job_kill", "codemode_kill"].includes(tool)) return;
+
+    let answerTitle = `Allow ${tool}?`;
+    let pending: () => Promise<{ block: true; reason: string } | undefined>;
+
+    if (tool === "bash" || tool === "powershell") {
+      const command = typeof input.command === "string" ? input.command : "";
+      if (!command) return { block: true, reason: "permission-gate: bash call without a command." };
+      const { overall, askUnits } = bashUnits(policy, command);
+      if (overall.state === "allow") return;
+      if (overall.state === "deny") return { block: true, reason: overall.reason ?? "Denied by the permission policy." };
+      const patterns = askUnits.map(suggestPattern);
+      answerTitle = "Allow this command?";
+      pending = async () => {
+        if (askUnits.every((u) => sessionCovers("bash", u.normalized, u))) return undefined;
+        // Registered authorizers (e.g. the ticket worktree link) may allow
+        // asking units without a prompt: every asking unit must be allowed.
+        const byAuthorizer = await Promise.all(askUnits.map(async (unit) => {
+          for (const fn of authorizers.values()) {
+            const verdict = await fn({
+              toolName: tool, surface: "bash", command: unit.normalized, unit: unit.normalized,
+              originalCommand: command, toolCallId: event.toolCallId,
+              forwarding: event.parentToolCallId !== undefined, hasPrecedingCd: unit.hasPrecedingCd,
+            });
+            if (verdict.kind === "allow") return true;
+          }
+          return false;
+        }));
+        if (byAuthorizer.every(Boolean)) return undefined;
+        const requestId = randomUUID();
+        logReview({ event: "permission_request.waiting", requestId, surface: "bash", toolName: tool, command, matchedPattern: overall.matchedPattern });
+        const answer = await promptUser(ctx, answerTitle, askUnits, patterns);
+        if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId }); return undefined; }
+        if (answer.kind === "session") { patterns.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId }); return undefined; }
+        logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
+        return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this command: ${answer.reason}` : "The user denied this command." };
+      };
+      return pending();
+    }
+
+    // Non-bash tools: judge the path first (where there is one), then the tool surface.
+    const surfaceByTool: Record<string, string> = {
+      read: "read", ls: "ls", grep: "grep", find: "find", ffgrep: "grep", fffind: "find",
+      write: "write", edit: "edit",
+    };
+    const surface = surfaceByTool[tool] ?? "mcp";
+    const rawPath = typeof input.path === "string" ? input.path : undefined;
+    const value = surface === "mcp" ? tool : (rawPath ?? tool);
+
+    let check: GateCheck;
+    if ((tool === "write" || tool === "edit") && rawPath) {
+      const writeCheck = matchSurface(policy, "path_write", rawPath);
+      const pathCheck = checkPath(policy, rawPath);
+      check = pathCheck.state === "deny" ? pathCheck : writeCheck.state !== "ask" || writeCheck.matchedPattern !== "*" ? (writeCheck.state === "allow" && pathCheck.state === "ask" ? pathCheck : writeCheck) : pathCheck;
+      // No path_write/path rule matched (both fell through to the default):
+      // the tool surface itself decides, and the shipped policy allows it.
+      if (check.state === "ask" && check.matchedPattern === "*") check = matchSurface(policy, surface, value);
+    } else if (rawPath && surface !== "mcp") {
+      const pathCheck = checkPath(policy, rawPath);
+      check = pathCheck.state === "allow" ? matchSurface(policy, surface, value) : pathCheck;
+    } else {
+      check = matchSurface(policy, surface, value);
+    }
+    if (check.state === "allow") return;
+    if (check.state === "deny") return { block: true, reason: check.reason ?? `Denied by the permission policy (rule ${check.matchedPattern ?? "*"}).` };
+
+    pending = async () => {
+      if (sessionTools.has(`${surface}:${value}`)) return undefined;
+      const fakeUnit: BashUnit = { raw: value, normalized: value, check, hasPrecedingCd: false };
+      const requestId = randomUUID();
+      logReview({ event: "permission_request.waiting", requestId, surface, toolName: tool, path: rawPath, target: value, matchedPattern: check.matchedPattern });
+      const answer = await promptUser(ctx, `Allow ${tool}${rawPath ? ` (${rawPath})` : ""}?`, [fakeUnit], [value]);
+      if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId }); return undefined; }
+      if (answer.kind === "session") { sessionTools.add(`${surface}:${value}`); logReview({ event: "permission_request.approved", requestId }); return undefined; }
+      logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
+      return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this tool call: ${answer.reason}` : "The user denied this tool call." };
+    };
+    return pending();
+  });
+}
+
+export function getPermissionGate(context: ExtensionContext): GateService | undefined {
+  void context;
+  return (globalThis as Record<symbol, unknown>)[GATE_KEY] as GateService | undefined;
+}

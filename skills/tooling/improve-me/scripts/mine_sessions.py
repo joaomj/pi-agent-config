@@ -180,25 +180,26 @@ def mine(path, acc, openings):
 
 def permission_prompts(pi_home, cutoff):
     """Group permission prompts by the rule that asked, with the user's answers."""
-    log = pi_home / "extensions/pi-permission-system/logs/pi-permission-system-permission-review.jsonl"
-    if not log.is_file():
-        return []
+    # The former add-on's log and the permission gate's own log, same shape.
+    logs = [pi_home / "extensions/pi-permission-system/logs/pi-permission-system-permission-review.jsonl",
+            pi_home / "extensions/permission-gate/logs/pi-permission-gate-review.jsonl"]
     waiting, answers = {}, {}
-    with log.open(encoding="utf-8", errors="replace") as fh:
-        for line_no, line in enumerate(fh, 1):
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                print(f"{log}:{line_no}: bad JSON line skipped", file=sys.stderr)
-                continue
-            stamp = row.get("timestamp") or ""
-            if not stamp or datetime.fromisoformat(stamp.replace("Z", "+00:00")) < cutoff:
-                continue
-            event, rid = row.get("event"), row.get("requestId")
-            if event == "permission_request.waiting":
-                waiting[rid] = row
-            elif event in ("permission_request.approved", "permission_request.denied"):
-                answers[rid] = row
+    for log in [p for p in logs if p.is_file()]:
+        with log.open(encoding="utf-8", errors="replace") as fh:
+            for line_no, line in enumerate(fh, 1):
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    print(f"{log}:{line_no}: bad JSON line skipped", file=sys.stderr)
+                    continue
+                stamp = row.get("timestamp") or ""
+                if not stamp or datetime.fromisoformat(stamp.replace("Z", "+00:00")) < cutoff:
+                    continue
+                event, rid = row.get("event"), row.get("requestId")
+                if event == "permission_request.waiting":
+                    waiting[rid] = row
+                elif event in ("permission_request.approved", "permission_request.denied"):
+                    answers[rid] = row
     groups = defaultdict(lambda: {"prompts": 0, "approved": 0, "denied": 0, "unanswered": 0,
                                   "examples": [], "denial_reasons": []})
     for rid, ask in waiting.items():

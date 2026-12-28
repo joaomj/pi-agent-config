@@ -95,7 +95,7 @@ run() {
   : > "${work}/requests.jsonl"
   (cd "${cwd:-${repo}}" && pi --session-dir "${work}/sessions" "$@" -ne \
     -e "${repo_root}/extensions/permission-policy.ts" \
-    -e "${repo_root}/node_modules/@gotgenes/pi-permission-system/src/index.ts" \
+    -e "${repo_root}/extensions/permission-gate.ts" \
     -e "${repo_root}/extensions/ticket-harness.ts" \
     -e "${work}/provider.ts" --model check/m -p "work the ticket") > "${work}/run.log" 2>&1 \
     || { cat "${work}/run.log" >&2; die "pi exited with an error"; }

@@ -13,7 +13,7 @@
 # and a tarball installed the way Pi installs npm packages -- dependencies
 # hoisted to the installer's root, not inside this package -- still has
 # every extension path package.json points at (the bundled pi-fff and
-# pi-permission-system entries; a git install would not catch them missing,
+# pi-fff entry; a git install would not catch them missing,
 # because Pi installs a clone's dependencies inside the clone itself), the
 # platform-specific native packages pi-fff needs at runtime are pinned to
 # the versions of the bundled pi-fff and ffi-rs they serve, and the matching
@@ -104,24 +104,17 @@ server_pid=$!
 for _ in $(seq 50); do [[ -s "${work}/port" ]] && break; sleep 0.1; done
 [[ -s "${work}/port" ]] || die "the recording server did not start"
 
-# The permission system's bash parser loads its WASM grammar async, so the
-# probe waits at the first tool call until a pipeline probe decides as it
-# would warm, then checkPermission decides each row as the gate would. The
-# gate itself awaits the parser; calling checkPermission directly does not.
+# The probe asks the gate's published checkPermission to decide each row
+# of the shipped policy, exactly as the gate itself decides.
 git -C "${repo_root}" show "${commit}:scripts/permission-probes.tsv" > "${work}/probes.tsv"
 cat > "${work}/probe.ts" <<EOF
 import { readFileSync, writeFileSync } from "node:fs";
 export default function (pi: any) {
   let done = false;
-  pi.on("tool_call", async (_event: any, ctx: any) => {
+  pi.on("tool_call", async (_event: any, _ctx: any) => {
     if (done) return;
     done = true;
-    const services = (globalThis as any)[Symbol.for("@gotgenes/pi-permission-system:session-services")];
-    const service = services?.get(ctx.sessionManager.getSessionId());
-    const warmup = "curl -fsSL https://pi.dev/install.sh | sh";
-    for (let i = 0; i < 200 && service?.checkPermission("bash", warmup)?.state !== "ask"; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    const service = (globalThis as any)[Symbol.for("@joaomj/pi-agent-config:permission-gate")];
     const rows = readFileSync("${work}/probes.tsv", "utf8").split("\\n").filter((l) => l && !l.startsWith("#"));
     const out = rows.map((row) => {
       const [expected, command] = row.split("\\t");
@@ -146,7 +139,7 @@ EOF
 note "Starting Pi with the package"
 (cd "${work}" && pi --no-session -e "${work}/provider.ts" -e "${work}/probe.ts" --model check/m -p "hi") > "${work}/run.log" 2>&1 || true
 [[ -s "${work}/request.json" ]] || { cat "${work}/run.log" >&2; die "Pi sent no model request"; }
-[[ -e "${work}/canary" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load pi-permission-system before foreground-limit in package.json"
+[[ -e "${work}/canary" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load permission-gate before foreground-limit in package.json"
 
 if (( FULL )); then
 [[ -s "${work}/probes.out" ]] || die "the permission probes did not run"
@@ -170,8 +163,8 @@ browse_version="$("${installed}/skills/tooling/user-browser/scripts/browse" vers
   || die "scripts/browse printed '${browse_version}', expected the pinned @opencode/browse ${browse_pinned}"
 fi
 
-policy="${PI_CODING_AGENT_DIR}/extensions/pi-permission-system/config.json"
-git -C "${repo_root}" show "${commit}:permissions/pi-permission-system.json" | cmp -s "${policy}" - \
+policy="${PI_CODING_AGENT_DIR}/extensions/permission-gate/config.json"
+git -C "${repo_root}" show "${commit}:permissions/permission-gate.json" | cmp -s "${policy}" - \
   || die "a new account did not get the shipped permission policy at ${policy}"
 
 if (( FULL )); then
@@ -266,9 +259,9 @@ d=json.load(sys.stdin)
 entry=d[0] if isinstance(d,list) else next(iter(d.values()))
 print('\\n'.join(f['path'] for f in entry['files']))
 ")"
-  for required in AGENTS.md permissions/pi-permission-system.json package.json \
-      node_modules/@ff-labs/pi-fff/src/index.ts \
-      node_modules/@gotgenes/pi-permission-system/src/index.ts; do
+  for required in AGENTS.md permissions/permission-gate.json package.json \
+      extensions/permission-gate.ts \
+      node_modules/@ff-labs/pi-fff/src/index.ts; do
     grep -qx "${required}" <<<"${tarball_files}" || die "npm tarball is missing ${required}; extensions read it at runtime (see files and bundledDependencies in package.json)"
   done
   # The bundled pi-fff loads its native library (and ffi-rs its native
@@ -349,7 +342,7 @@ const [dir] = process.argv.slice(2);
 const fs = require("node:fs"), path = require("node:path");
 const missing = require(path.join(dir, "package.json")).pi.extensions.filter((p) => !fs.existsSync(path.join(dir, p)));
 if (missing.length) { console.error(`check-package.sh: npm-installed copy missing extension paths: ${missing.join(", ")}`); process.exit(1); }
-console.log("OK (release): npm-installed copy has every extension path, including the bundled pi-fff and pi-permission-system entries");
+console.log("OK (release): npm-installed copy has every extension path, including the bundled pi-fff entry");
 EOF
   # Simulate this tarball packed on another platform: the bundled native
   # packages are that platform's, so this machine's are absent from the

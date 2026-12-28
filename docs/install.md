@@ -168,10 +168,10 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    [Fast compaction](extensions.md#fast-compaction)).
 
    Do not remove `npm:pi-subagents` if `pi list` shows it. This package
-   does not bundle it, and `/swarm` needs it. The package bundles
-   `@gotgenes/pi-permission-system`, so a separate
-   entry for it would register a second copy of its tools; remove it as
-   listed above. Remove `npm:pi-browser-use`:
+   does not bundle it, and `/swarm` needs it. This package now ships its own permission gate and no longer bundles
+   `@gotgenes/pi-permission-system`; a separate entry for the old add-on
+   would gate every tool call twice, so remove it as listed above if it is
+   listed. Remove `npm:pi-browser-use`:
    the bundled `user-browser` skill replaces it.
 
 3. Run `pi list` again. None of the packages removed in step 2 appear.

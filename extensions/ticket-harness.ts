@@ -16,7 +16,7 @@
  *
  * The done command runs here only when the permission policy, or the
  * `ticket-worktree` link below, allows it without a prompt, because a command
- * run here does not pass the bash permission gate. Otherwise the agent is told
+ * run here does not pass the permission gate. Otherwise the agent is told
  * to run it with `bash`.
  *
  * While a contract holds, the run works without the operator:
@@ -33,8 +33,7 @@
  *   ROUTINE when this session runs in the contract's worktree, and for `rm`
  *   and `chmod` only when every path resolves inside it. It judges the whole
  *   bash command, so a chain (`cd / && rm x`) or a command it cannot read
- *   plainly (expansions, quotes, redirects) still asks. The policy turns the
- *   link on in `authorizerChain`.
+ *   plainly (expansions, quotes, redirects) still asks.
  *
  * A resumed session reloads the contract from the file, and it ends when
  * the worktree is removed after the PR opens.
@@ -97,9 +96,8 @@ export default function (pi: ExtensionAPI) {
   let failures = new Map<string, { output: string; count: number }>();
   let sessionCwd = "";
   let disposeLink: (() => void) | undefined;
-  // The full command of each bash call about to run. The permission system
-  // shows the link only the units still asking, not the `cd` before them.
-  const bashCommands = new Map<string, string>();
+  // The permission gate shows the link only the units still asking, with
+  // each unit normalized and any preceding `cd` flagged.
   // The contract section this run's prompt started with.
   let promptSection: string | undefined;
 
@@ -128,44 +126,35 @@ export default function (pi: ExtensionAPI) {
     disposeLink = undefined;
   });
 
-  // The permission system keeps links across sessions in one process and
-  // throws on a second registration of a name, so a new session replaces it.
-  async function registerLink(ctx: ExtensionContext) {
-    const { getPermissionsService } = await import("@gotgenes/pi-permission-system");
-    const service = getPermissionsService(ctx.sessionManager.getSessionId());
+  // The gate replaces a same-named link on re-registration, so a new
+  // session simply registers again.
+  function gateService(): { checkPermission: (surface: string, value: string) => { state: string }; registerAuthorizer: (name: string, fn: (d: any) => any) => () => void } | undefined {
+    return (globalThis as Record<symbol, any>)[Symbol.for("@joaomj/pi-agent-config:permission-gate")];
+  }
+
+  async function registerLink(_ctx: ExtensionContext) {
+    const service = gateService();
     if (!service) return;
     disposeLink?.();
-    disposeLink = service.registerAuthorizer(LINK, async (details) => {
+    disposeLink = service.registerAuthorizer(LINK, async (details: any) => {
       const current = active();
       if (!current || details.forwarding || details.toolName !== "bash" || !sameDirectory(sessionCwd, current.worktree)) {
         return { kind: "defer" };
       }
-      const facts = details.accessIntent;
-      if (!facts || facts.surface !== "bash" || facts.floor || facts.askingUnits?.some((unit) => unit.floor)) {
-        return { kind: "defer" };
-      }
-      const command = details.toolCallId ? bashCommands.get(details.toolCallId) : undefined;
-      return command !== undefined && isRoutine(command, current.worktree) ? { kind: "allow" } : { kind: "defer" };
+      // A `cd` before this unit moves where its relative paths land, so the
+      // link's worktree check cannot judge it.
+      if (details.hasPrecedingCd) return { kind: "defer" };
+      return isRoutine(details.command, current.worktree) ? { kind: "allow" } : { kind: "defer" };
     });
   }
 
-  pi.on("tool_execution_start", async (event) => {
-    const command = (event.args as { command?: unknown } | undefined)?.command;
-    if (event.toolName === "bash" && typeof command === "string") bashCommands.set(event.toolCallId, command);
-  });
-  pi.on("tool_execution_end", async (event) => {
-    bashCommands.delete(event.toolCallId);
-  });
-
   /** True when the policy, or the link for this session, runs `command` in the worktree without a prompt. */
-  async function allowedWithoutPrompt(ctx: ExtensionContext, command: string, worktree: string): Promise<boolean> {
+  async function allowedWithoutPrompt(_ctx: ExtensionContext, command: string, worktree: string): Promise<boolean> {
     try {
-      const { getPermissionsService } = await import("@gotgenes/pi-permission-system");
-      const check = getPermissionsService(ctx.sessionManager.getSessionId())?.checkPermission("bash", command);
+      const check = gateService()?.checkPermission("bash", command);
       if (check?.state === "allow") return true;
       return (
         check?.state === "ask" &&
-        check.floor === undefined &&
         disposeLink !== undefined &&
         sameDirectory(sessionCwd, worktree) &&
         isRoutine(command, worktree)

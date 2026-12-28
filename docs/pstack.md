@@ -47,7 +47,7 @@ While a contract holds, the harness also:
 - blocks a bash command that failed with the same output 3 times in a row;
 - allows `git commit`, `npm install`, `npx`, and `rm` or `chmod` on paths
   inside the worktree without a prompt, through the `ticket-worktree` link in
-  the permission policy's `authorizerChain`. Push, PRs, `gh api`, and other
+  the permission gate's authorizer link. Push, PRs, `gh api`, and other
   commands the policy asks about are denied in the build.
 
 `scripts/check-ticket-harness.sh` tests this.

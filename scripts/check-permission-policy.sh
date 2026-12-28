@@ -8,7 +8,7 @@
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
-shipped="${repo_root}/permissions/pi-permission-system.json"
+shipped="${repo_root}/permissions/permission-gate.json"
 jiti="${repo_root}/node_modules/.bin/jiti"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -25,7 +25,7 @@ rule() { jq -c --arg s "$2" --arg p "$3" '.permission[$s][$p]' "$1"; }
 # A new account gets the shipped policy.
 fresh="${work}/fresh"
 start "${fresh}"
-config="${fresh}/extensions/pi-permission-system/config.json"
+config="${fresh}/extensions/permission-gate/config.json"
 jq -e --slurpfile s "${shipped}" '. == $s[0]' "${config}" > /dev/null || fail "a new account did not get the shipped policy"
 [[ ! -e "${config%config.json}local.json" ]] || fail "a new account got a local.json"
 
@@ -38,7 +38,7 @@ after="$(stat -c %Y.%N "${config}" 2> /dev/null || stat -f %m "${config}")"
 
 # An account policy made by hand: its own rules stay, shipped rules arrive.
 hand="${work}/hand"
-dir="${hand}/extensions/pi-permission-system"
+dir="${hand}/extensions/permission-gate"
 mkdir -p "${dir}"
 jq '.permission.bash["git commit*"] = "ask"
   | .permission.bash["my-deploy *"] = "deny"
@@ -61,7 +61,18 @@ start "${hand}"
 [[ "$(rule "${dir}/config.json" bash 'git push*')" == '"allow"' ]] || fail "an edit of config.json was lost"
 [[ "$(rule "${dir}/local.json" bash 'git push*')" == '"allow"' ]] || fail "the edit did not move into local.json"
 
+# Migration: the former add-on's local.json is adopted, minus its
+# commit-asking rule (commits are allowed by the shipped policy).
+mig="${work}/mig"
+mkdir -p "${mig}/extensions/pi-permission-system"
+cat > "${mig}/extensions/pi-permission-system/local.json" <<'JSON'
+{"permission":{"bash":{"git commit*":"ask","my-router *":"deny"}}}
+JSON
+start "${mig}"
+jq -e '.permission.bash["my-router *"] == "deny"' "${mig}/extensions/permission-gate/local.json" > /dev/null || fail "the former add-on's local rule was not adopted"
+[[ "$(jq -c '.permission.bash["git commit*"] // "absent"' "${mig}/extensions/permission-gate/local.json")" == '"absent"' ]] || fail "migration kept the commit-asking rule"
+
 if ((failures > 0)); then
   exit 1
 fi
-echo "OK: new account, second start, hand-made policy, and later edit"
+echo "OK: new account, second start, hand-made policy, later edit, and former add-on migration"
