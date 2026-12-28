@@ -279,27 +279,58 @@ print('\\n'.join(f['path'] for f in entry['files']))
   # the bundled pi-fff / ffi-rs versions. Fail the release if a dependency
   # bump moved one without the other.
   node - "${repo_root}" <<'EOF' || die "optionalDependencies native-package pins do not match the bundled pi-fff / ffi-rs versions (see above)"
-const { existsSync, readFileSync } = require("node:fs");
-const { join } = require("node:path");
+const { readFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
 const root = process.argv[2];
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const problems = [];
-const fffVersion = pkg.dependencies?.["@ff-labs/pi-fff"];
-if (!fffVersion) problems.push("dependencies has no @ff-labs/pi-fff pin to match");
-for (const [name, version] of Object.entries(pkg.optionalDependencies ?? {})) {
-  if (name.startsWith("@ff-labs/fff-bin-") && version !== fffVersion) {
-    problems.push(`${name} is ${version}, bundled @ff-labs/pi-fff is ${fffVersion}`);
+const optional = pkg.optionalDependencies ?? {};
+if (!pkg.dependencies?.["@ff-labs/pi-fff"]) problems.push("dependencies has no @ff-labs/pi-fff pin to match");
+// The bundled copies are the source of truth for which native packages
+// exist and at what version: fff-node declares its fff-bin packages, ffi-rs
+// declares its @yuuang/ffi-rs-*. Resolve their manifests the way the
+// bundled code resolves them (from the bundled copy upward), not by
+// assuming a hoisted root node_modules/ffi-rs, and fail when either cannot
+// be found -- a check that cannot name the version it expects must not pass.
+function resolveManifest(name, fromDir) {
+  try {
+    const manifestPath = require.resolve(`${name}/package.json`, { paths: [fromDir, root] });
+    return { manifest: JSON.parse(readFileSync(manifestPath, "utf8")), dir: dirname(manifestPath) };
+  } catch {
+    return null;
   }
 }
-const ffiManifest = join(root, "node_modules/ffi-rs/package.json");
-if (existsSync(ffiManifest)) {
-  const ffiVersion = JSON.parse(readFileSync(ffiManifest, "utf8")).version;
-  for (const [name, version] of Object.entries(pkg.optionalDependencies ?? {})) {
-    if (name.startsWith("@yuuang/ffi-rs-") && version !== ffiVersion) {
-      problems.push(`${name} is ${version}, bundled ffi-rs is ${ffiVersion}`);
+function checkPins(resolved, name, prefix) {
+  if (!resolved) {
+    problems.push(`cannot determine bundled ${name} version: no ${name}/package.json resolves under ${root}; install dependencies before the release check`);
+    return null;
+  }
+  const { manifest } = resolved;
+  const expected = manifest.optionalDependencies ?? {};
+  if (Object.keys(expected).length === 0) {
+    problems.push(`bundled ${name} ${manifest.version} declares no optionalDependencies to match ${prefix}* pins against`);
+    return resolved;
+  }
+  for (const [pkgName, version] of Object.entries(expected)) {
+    if (!(pkgName in optional)) {
+      problems.push(`${pkgName} is missing from optionalDependencies, bundled ${name} ${manifest.version} needs it pinned at ${version}`);
+    } else if (optional[pkgName] !== version) {
+      problems.push(`${pkgName} is ${optional[pkgName]}, bundled ${name} is ${manifest.version}`);
     }
   }
+  for (const pkgName of Object.keys(optional)) {
+    if (pkgName.startsWith(prefix) && !(pkgName in expected)) {
+      problems.push(`${pkgName} is pinned in optionalDependencies but bundled ${name} ${manifest.version} declares no such native package`);
+    }
+  }
+  return resolved;
 }
+const fffNode = checkPins(
+  resolveManifest("@ff-labs/fff-node", join(root, "node_modules/@ff-labs/pi-fff")),
+  "@ff-labs/fff-node",
+  "@ff-labs/fff-bin-",
+);
+checkPins(resolveManifest("ffi-rs", fffNode ? fffNode.dir : root), "ffi-rs", "@yuuang/ffi-rs-");
 if (problems.length > 0) {
   console.error(`check-package.sh: native-package pin problems:\n  ${problems.join("\n  ")}`);
   process.exit(1);
