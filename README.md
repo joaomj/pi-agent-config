@@ -33,9 +33,10 @@ My rules, prompt templates, skills, and extensions for the
 - **Compaction in seconds, for free.** [`fast-compaction`](extensions/fast-compaction.ts)
   makes no model call to shrink the conversation: it keeps the most recent
   20,000 tokens (Pi's `compaction.keepRecentTokens`) word for word and replaces
-  the rest with a note pointing at the session's full log file, so the agent
-  can search its own earlier decisions, tried-and-rejected paths, and exact
-  tool output on demand instead of paying to summarize them.
+  the rest with a note pointing at a snapshot of the model-visible history
+  on the current branch (no `!!` output, no abandoned branches), so the
+  agent can search its own earlier decisions, tried-and-rejected paths, and
+  exact tool output on demand instead of paying to summarize them.
 - **Tickets to PRs with two decisions.** `/skill:ticket <ticket>...` carries
   one or more tickets from any tracker, a file, or pasted text through
   contract, code, and open PRs. CI, review, and merge stay with you. You
@@ -108,8 +109,14 @@ each step and asks you where a decision is needed.
 
 ## Update and remove
 
-- Update: read [CHANGELOG.md](CHANGELOG.md) first, then run
-  `pi update --extensions` — it installs the newest published version.
+- Update: read [CHANGELOG.md](CHANGELOG.md) first. If `pi list` shows
+  `pi-cached-compaction` anywhere, remove it before updating (`pi remove
+  npm:pi-cached-compaction`, plus `pi remove -l npm:pi-cached-compaction`
+  when it is listed under Project packages) and check `pi list` shows none
+  left: `pi update --extensions` does not remove separate packages, and
+  its compaction handler must not run alongside this package's
+  `fast-compaction`. Then run `pi update --extensions` — it installs the
+  newest published version.
   First run `pi list`: if `pi-agent-config` is listed from a local path
   (a development checkout) or from git, remove that entry with
   `pi remove <the source shown>` (add `-l` if `pi list` shows it under

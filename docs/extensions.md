@@ -54,8 +54,9 @@ shipped policy:
   before the subcommand;
 - asks before Atlassian writes (Jira, Confluence, Bitbucket) and Slack writes;
   their reads run without a prompt;
-- lets local commits run without a prompt, except a commit of a `PLAN-*.md`
-  file, which it denies;
+- lets local commits run without a prompt, except a commit naming a
+  `PLAN-*.md` file in the command text, which it denies (it does not look
+  at which files are staged);
 - denies `git add -A`, `--all`, and `.`, with a reason that asks for named
   paths;
 - lets `chmod +x`, `u+x`, `600`, and `700` run, and asks for other modes;
@@ -99,33 +100,48 @@ section supersedes. On every compaction (manual or automatic) it makes **no
 model call**: Pi's preparation already chose the cut point
 (`compaction.keepRecentTokens`, 20,000 tokens by default), so it keeps those
 recent messages word for word and swaps everything older for a short note
-naming this session's log file (`ctx.sessionManager.getSessionFile()`), in
-which Pi preserves the whole conversation verbatim as JSONL. The note tells
-the agent to search that file for earlier decisions and their reasons, paths
-already tried and ruled out, exact errors and wording, and full tool output
-— rather than guess — and says the kept recent messages win where they
-disagree with the older log. Cost is a few hundred note tokens; wall time is
-the entry write.
+pointing at a snapshot written next to the session file
+(`<session>.history.jsonl`). The snapshot holds the model-visible entries of
+the current branch (`event.branchEntries`, the active path), with `!!`
+command output (`excludeFromContext`, never sent to the model), system
+messages, non-conversation entries, and context-edited-away content left
+out and context edits applied; abandoned `/tree` branches are absent
+because they are not on the active path. The note tells the agent to search
+the snapshot — not the raw session log, which still contains the excluded
+output and abandoned branches — for earlier decisions and their reasons,
+paths already tried and ruled out, exact errors and wording, and full tool
+output, rather than guess, and says the kept recent messages win where they
+disagree with the older snapshot. If the snapshot cannot be written, the
+extension steps aside and Pi's summarizer runs. Cost is a few hundred note
+tokens; wall time is the entry write.
 
 Two consequences to know:
 
-- An in-memory session has no log file, so there the extension steps aside
-  and Pi's summarizer runs as before.
+- An in-memory session has no session file, so there the extension steps
+  aside and Pi's summarizer runs as before.
 - Do not keep `pi-cached-compaction` installed alongside it (`pi remove
-  npm:pi-cached-compaction`, and drop its `cachedCompaction` settings key):
-  two `session_before_compact` handlers fight over one compaction result.
-  `pi update --extensions` does not remove it — update only refreshes the
-  packages already listed, and this is a separate entry — so remove it
-  explicitly on every machine (see
-  [Upgrade the installed package](install.md#upgrade-the-installed-package)).
+  npm:pi-cached-compaction`, plus `pi remove -l npm:pi-cached-compaction`
+  when `pi list` shows it under Project packages, and drop its
+  `cachedCompaction` settings key): two `session_before_compact` handlers
+  fight over one compaction result. `pi update --extensions` does not
+  remove it — update only refreshes the packages already listed, and this
+  is a separate entry — so remove it explicitly on every machine and check
+  `pi list` shows none left, on every install and upgrade path (see
+  [Remove `pi-cached-compaction` (every path)](install.md#remove-pi-cached-compaction-every-path)).
 
-The old local extensions `~/.pi/agent/extensions/exit.ts` (a `/exit` alias;
-Pi already has `/quit`) and `plan-file-guard.ts` (stopped `PLAN-*.md` files
-being committed) are not shipped and should be deleted where present: the
-permission policy below already denies committing a named `PLAN-*.md` file
-and denies bulk `git add`, which is the same protection without a standing
-guard. `scripts/check-fast-compaction.sh` checks the handler passes the
-kept tail through and steps aside without a session file.
+The old local extension `~/.pi/agent/extensions/exit.ts` (a `/exit` alias;
+Pi already has `/quit`) is not shipped and should be deleted where present.
+Keep `plan-file-guard.ts` where present: it is **not** replaced by the
+permission policy here. The policy only denies `PLAN-*.md` when the filename
+appears in the `git add` or `git commit` command text, and denies a few
+bulk `git add` forms; it does not inspect the staged files, so a
+`PLAN-*.md` file staged earlier still commits silently under a plain
+`git commit -m ...` (the shipped probe expects `allow` there). The local
+guard checked the staged filenames before every commit and the worktree
+for `git commit -a` / `git add -u`, which nothing shipped replaces.
+`scripts/check-fast-compaction.sh` checks the handler passes the kept tail
+through, writes a snapshot that exposes no `!!` output or edited-away
+content, and steps aside without a session file or a writable snapshot.
 
 ### User browser
 

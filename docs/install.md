@@ -13,9 +13,10 @@ access to GitHub and npm.
 pi list
 ```
 
-- If the output names only `npm:@joaomj/pi-agent-config` (plus, on some
-  machines, `npm:pi-cached-compaction`), follow
-  [Upgrade the installed package](#upgrade-the-installed-package).
+- If the output names `npm:@joaomj/pi-agent-config`, follow
+  [Upgrade the installed package](#upgrade-the-installed-package), whatever
+  else is listed alongside it (for example `pi-subagents` or
+  `pi-cached-compaction`); other packages do not change the path.
 - If the output names `pi-agent-config`, or any of `pi-bg-bash`,
   `@ff-labs/pi-fff`, `@ahm3tj4f/pi-undo`, `@joaomj/pi-claude-usage`,
   `@gotgenes/pi-permission-system` as a separate entry, follow
@@ -25,27 +26,46 @@ pi list
 Use only one path. Pi does not start when two copies of one extension register
 the same tool.
 
+## Remove `pi-cached-compaction` (every path)
+
+On every path below — new install, upgrade, or upgrade from an older
+version — first check whether `pi list` shows `pi-cached-compaction`
+anywhere, under either User packages or Project packages:
+
+```bash
+pi remove npm:pi-cached-compaction
+```
+
+If it is listed under Project packages, the command above does not touch
+the project entry; remove that one too:
+
+```bash
+pi remove -l npm:pi-cached-compaction
+```
+
+Then run `pi list` again and continue only when no `pi-cached-compaction`
+remains in either list. This package's `fast-compaction` replaces it (see
+[Fast compaction](extensions.md#fast-compaction)): two compaction handlers
+must not run together, and `pi update --extensions` never removes a
+separately listed package, so an upgrade alone leaves it running.
+
 ## Upgrade the installed package
 
 For a machine that already has `npm:@joaomj/pi-agent-config`:
 
-1. If `pi list` shows `npm:pi-cached-compaction`, remove it first:
-
-   ```bash
-   pi remove npm:pi-cached-compaction
-   ```
-
-   `pi update --extensions` will **not** remove it for you. Update only
-   brings listed packages up to date; `pi-cached-compaction` is a separate
-   entry with its own settings, so it stays installed and its compaction
-   handler runs alongside this package's `fast-compaction` (see
-   [Fast compaction](extensions.md#fast-compaction)). Removing it also drops
-   its entry from your settings; delete a leftover `"cachedCompaction"`
-   settings key by hand if one remains. Delete the old local extensions
-   `~/.pi/agent/extensions/exit.ts`,
-   `~/.pi/agent/extensions/plan-file-guard.ts`, and
-   `~/.pi/agent/extensions/startup-time.ts.disabled` if they exist; none is
-   shipped any more, and the last one is not even loaded.
+1. Remove `pi-cached-compaction` as above, in
+   [Remove `pi-cached-compaction` (every path)](#remove-pi-cached-compaction-every-path),
+   and check `pi list` shows none left: `pi update --extensions` will
+   **not** remove it for you, and its handler would run alongside this
+   package's `fast-compaction`. Removing it also drops its entry from your
+   settings; delete a leftover `"cachedCompaction"` settings key by hand
+   if one remains. Delete the old local extensions
+   `~/.pi/agent/extensions/exit.ts` and
+   `~/.pi/agent/extensions/startup-time.ts.disabled` if they exist; neither
+   is shipped any more, and the last one is not even loaded. Keep
+   `~/.pi/agent/extensions/plan-file-guard.ts` if it exists: the permission
+   policy is **not** the same protection (see
+   [Fast compaction](extensions.md#fast-compaction)).
 
 2. Update, then restart Pi:
 
@@ -53,14 +73,18 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    pi update --extensions
    ```
 
-   `pi list` no longer shows `pi-cached-compaction`.
+   Before updating, `pi list` shows no `pi-cached-compaction` in either
+   list.
 
 ## New install
 
-0. Check for an existing entry first: `pi list`. If `pi-agent-config` is
+0. Check for existing entries first: `pi list`. If `pi-agent-config` is
    already listed from a local path (a development checkout), remove that
    entry before installing here — a local path and an npm install are two
-   separate entries, and having both stops Pi from starting.
+   separate entries, and having both stops Pi from starting. If
+   `pi-cached-compaction` is listed anywhere, remove it as above in
+   [Remove `pi-cached-compaction` (every path)](#remove-pi-cached-compaction-every-path)
+   and check `pi list` shows none left before continuing.
 
 1. Install the package:
 
@@ -131,14 +155,18 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    entry also removes any filter such as `"extensions": []` that turned off
    its extensions.
 
-   Also remove `npm:pi-cached-compaction` if it is listed: this package's
-   `fast-compaction` extension replaces it (see
+   Also remove `npm:pi-cached-compaction` if it is listed anywhere,
+   following [Remove `pi-cached-compaction` (every path)](#remove-pi-cached-compaction-every-path)
+   (including the `-l` project form when it is listed under Project
+   packages): this package's `fast-compaction` extension replaces it (see
    [Fast compaction](extensions.md#fast-compaction)), and two compaction
    handlers must not run together. Delete the old local extensions
-   `~/.pi/agent/extensions/exit.ts`,
-   `~/.pi/agent/extensions/plan-file-guard.ts`, and
+   `~/.pi/agent/extensions/exit.ts` and
    `~/.pi/agent/extensions/startup-time.ts.disabled` if they exist; they are
-   not installed by this package any more.
+   not installed by this package any more. Keep
+   `~/.pi/agent/extensions/plan-file-guard.ts` if it exists: the permission
+   policy is **not** the same protection (see
+   [Fast compaction](extensions.md#fast-compaction)).
 
    Do not remove `npm:pi-subagents` if `pi list` shows it. This package
    does not bundle it, and `/swarm` needs it. The package bundles
