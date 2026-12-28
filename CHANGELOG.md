@@ -2,6 +2,12 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.18.1] - 2026-12-28
+
+### Fixed
+
+- fix: drop yoloMode from the shipped permission policy
+
 ## [v0.18.0] - 2026-12-28
 
 ### Added

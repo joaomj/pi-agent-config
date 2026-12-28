@@ -96,7 +96,7 @@ plus your own, which it keeps in `local.json`. See
 You need Pi 1.4.0 or later, Node.js 22.19 or later, and Git.
 
 ```bash
-pi install npm:@joaomj/pi-agent-config@0.18.0
+pi install npm:@joaomj/pi-agent-config@0.18.1
 ```
 
 Then restart Pi. Running sessions do not load the package.
@@ -125,7 +125,7 @@ each step and asks you where a decision is needed.
   Project packages), then install from npm — any two entries for this
   package stop Pi from starting.
 - Roll back: install an older published version, for example
-  `pi install npm:@joaomj/pi-agent-config@0.18.0`.
+  `pi install npm:@joaomj/pi-agent-config@0.18.1`.
 - Remove: `pi remove npm:@joaomj/pi-agent-config`. This also removes
   the bundled packages.
 - Turn off one part: see [Turn off one part](docs/install.md#turn-off-one-part).
