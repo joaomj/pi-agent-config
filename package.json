@@ -56,5 +56,9 @@
     "@types/node": "26.6.12",
     "jiti": "2.7.0",
     "typescript": "7.1.2"
-  }
+  },
+  "bundledDependencies": [
+    "@ff-labs/pi-fff",
+    "@gotgenes/pi-permission-system"
+  ]
 }

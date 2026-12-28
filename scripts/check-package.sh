@@ -7,9 +7,14 @@
 # With --release it also checks the release-only items: the shipped bash
 # policy decides each row of scripts/permission-probes.tsv as expected, the
 # user-browser skill runs the pinned browse CLI, a second package entry trips
-# the duplicate guard, no shipped skill has unparseable frontmatter, and the
+# the duplicate guard, no shipped skill has unparseable frontmatter, the
 # npm tarball contains the root files extensions read at runtime at startup
-# (AGENTS.md for shared-rules; a git install would not catch a missing one).
+# (AGENTS.md for shared-rules; a git install would not catch a missing one),
+# and a tarball installed the way Pi installs npm packages -- dependencies
+# hoisted to the installer's root, not inside this package -- still has
+# every extension path package.json points at (the bundled pi-fff and
+# pi-permission-system entries; a git install would not catch them missing,
+# because Pi installs a clone's dependencies inside the clone itself).
 # release.sh passes --release.
 #
 #   scripts/check-package.sh            check HEAD (smoke)
@@ -255,8 +260,24 @@ d=json.load(sys.stdin)
 entry=d[0] if isinstance(d,list) else next(iter(d.values()))
 print('\\n'.join(f['path'] for f in entry['files']))
 ")"
-  for required in AGENTS.md permissions/pi-permission-system.json package.json; do
-    grep -qx "${required}" <<<"${tarball_files}" || die "npm tarball is missing ${required}; extensions read it at runtime (see files in package.json)"
+  for required in AGENTS.md permissions/pi-permission-system.json package.json \
+      node_modules/@ff-labs/pi-fff/src/index.ts \
+      node_modules/@gotgenes/pi-permission-system/src/index.ts; do
+    grep -qx "${required}" <<<"${tarball_files}" || die "npm tarball is missing ${required}; extensions read it at runtime (see files and bundledDependencies in package.json)"
   done
+  npm pack --quiet --pack-destination "${work}" --prefix "${repo_root}" >/dev/null
+  tarball_file="$(find "${work}" -maxdepth 1 -name '*.tgz' | head -n 1)"
+  [[ -n "${tarball_file}" ]] || die "npm pack produced no tarball to install"
+  mkdir -p "${work}/npm-root"
+  printf '{"name":"pi-extensions","private":true}' > "${work}/npm-root/package.json"
+  npm install --prefix "${work}/npm-root" --legacy-peer-deps --no-audit --no-fund "${tarball_file}" >/dev/null 2>&1 \
+    || die "installing the packed tarball into a scratch npm root failed"
+  node - "${work}/npm-root/node_modules/@joaomj/pi-agent-config" <<'EOF' || die "the npm-installed copy is missing extension paths its package.json points at; Pi silently skips missing paths, so bundled extensions would not load (see bundledDependencies in package.json)"
+const [dir] = process.argv.slice(2);
+const fs = require("node:fs"), path = require("node:path");
+const missing = require(path.join(dir, "package.json")).pi.extensions.filter((p) => !fs.existsSync(path.join(dir, p)));
+if (missing.length) { console.error(`check-package.sh: npm-installed copy missing extension paths: ${missing.join(", ")}`); process.exit(1); }
+console.log("OK (release): npm-installed copy has every extension path, including the bundled pi-fff and pi-permission-system entries");
+EOF
   echo "OK (release): permission probes match, pinned browse CLI runs, duplicate-guard names the entries to remove, skill frontmatter parses, npm tarball contains runtime-read files"
 fi
