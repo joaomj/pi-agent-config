@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@ff-labs/pi-fff": "0.12.1",
-    "@gotgenes/pi-permission-system": "41.0.0",
+    "@gotgenes/pi-permission-system": "58.1.0",
     "@opencode/browse": "0.5.2"
   },
   "peerDependencies": {
