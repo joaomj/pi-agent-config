@@ -42,12 +42,12 @@ dir="${hand}/extensions/pi-permission-system"
 mkdir -p "${dir}"
 jq '.permission.bash["git commit*"] = "ask"
   | .permission.bash["my-deploy *"] = "deny"
-  | .yoloMode = true
+  | .debugLog = true
   | del(.permission.mcp["*slack*send*"])' "${shipped}" > "${dir}/config.json"
 start "${hand}"
 [[ "$(rule "${dir}/config.json" bash 'git commit*')" == '"ask"' ]] || fail "the account's git commit rule was lost"
 [[ "$(rule "${dir}/config.json" bash 'my-deploy *')" == '"deny"' ]] || fail "the account's own rule was lost"
-[[ "$(jq -c .yoloMode "${dir}/config.json")" == 'true' ]] || fail "the account's setting was lost"
+[[ "$(jq -c .debugLog "${dir}/config.json")" == 'true' ]] || fail "the account's setting was lost"
 [[ "$(rule "${dir}/config.json" mcp '*slack*send*')" == '"ask"' ]] || fail "a shipped rule did not arrive"
 [[ "$(jq -r '.permission.bash | keys_unsorted | last' "${dir}/config.json")" == 'my-deploy *' ]] \
   || fail "the account's new rule is not last, so a shipped catch-all could win over it"
