@@ -12,8 +12,12 @@
 #    the deadline with state "failed" and reason "deadline", including a
 #    command that ignores SIGTERM (the SIGKILL escalation must still fire).
 # 4. job_kill stops a promoted job; its remaining output never appears.
-# 5. A job finished over 24 h ago is pruned at session start, and a job
-#    still running from an earlier session is adopted with a notice.
+# 5. A job finished over 24 h ago is pruned at session start. A job still
+#    running from another session is neither surfaced nor reported in a
+#    new session, but reopening the session that started it adopts it
+#    and reports its end there. The record names the starting session by
+#    id and session file, so a different project reusing the same explicit
+#    `--session-id` does not inherit the job either (5c).
 # 6. `background: true` starts a job at once and reports its completion.
 # 7. `waitFor` returns when the text appears and the job keeps running; a
 #    command that ends without the text says it never appeared.
@@ -90,6 +94,27 @@ run() {
   : > "${work}/requests.jsonl"
   { echo '{"type":"prompt","message":"go"}'; sleep 8; } \
     | (cd "${work}" && pi --mode rpc -ne --no-session "${extensions[@]}" --tools "${tools}" --model check/m) \
+    > "${work}/run.log" 2>&1 || { tail -20 "${work}/run.log" >&2; die "pi exited with an error"; }
+  requests=$(wc -l < "${work}/requests.jsonl")
+}
+# run_sid <session-id> <scenario json>: like run, but on the persistent
+# session with this id (created on first use, reopened on later calls).
+run_sid() {
+  printf '%s' "$2" > "${work}/scenario.json"
+  : > "${work}/requests.jsonl"
+  { echo '{"type":"prompt","message":"go"}'; sleep 8; } \
+    | (cd "${work}" && pi --mode rpc -ne --session-id "$1" "${extensions[@]}" --tools "${tools}" --model check/m) \
+    > "${work}/run.log" 2>&1 || { tail -20 "${work}/run.log" >&2; die "pi exited with an error"; }
+  requests=$(wc -l < "${work}/requests.jsonl")
+}
+# run_sid_at <dir> <session-id> <scenario json> [window seconds]: like
+# run_sid, but in <dir> — a different project, hence a different session
+# file even under the same explicit --session-id.
+run_sid_at() {
+  printf '%s' "$3" > "${work}/scenario.json"
+  : > "${work}/requests.jsonl"
+  { echo '{"type":"prompt","message":"go"}'; sleep "${4:-8}"; } \
+    | (cd "$1" && pi --mode rpc -ne --session-id "$2" "${extensions[@]}" --tools "${tools}" --model check/m) \
     > "${work}/run.log" 2>&1 || { tail -20 "${work}/run.log" >&2; die "pi exited with an error"; }
   requests=$(wc -l < "${work}/requests.jsonl")
 }
@@ -209,8 +234,10 @@ for _ in $(seq 30); do kill -0 "${orphan_pid}" 2>/dev/null || break; sleep 0.1; 
 kill -0 "${orphan_pid}" 2>/dev/null && die "job_kill: the SIGTERM-ignoring command survived as an orphan"
 echo "OK: job_kill stops a promoted job"
 
-# 5. Session-start collection: prune a job finished over 24 h ago, and adopt
-# a still-running job from an earlier session with a notice.
+# 5. Session-start collection: prune a job finished over 24 h ago. A job
+# still running from another session stays silent in a new session: no
+# notice, and its completion starts no turn here. It still finishes,
+# with its session recorded in the status file.
 mkdir -p "${state_root}/oldfinished000000000"
 printf '%s' "$(node -e 'console.log(JSON.stringify({state:"done",startedAt:Date.now()-26*3600e3,endedAt:Date.now()-25*3600e3,exitCode:0}))')" \
   > "${state_root}/oldfinished000000000/status.json"
@@ -231,8 +258,66 @@ exec 3>&-
 wait "${pi_pid}" 2>/dev/null || true
 run '[{"text":"ok"}]'
 [[ ! -e "${state_root}/oldfinished000000000" ]] || die "collect: the job finished over 24 h ago was not pruned"
-grep -q "${id5}" "${work}/run.log" || die "collect: the session start did not surface the adopted job"
-echo "OK: session start prunes jobs finished over 24 h ago and adopts still-running jobs"
+[[ ${requests} -eq 1 ]] || die "collect: another session's job completion started a turn in this session (${requests} requests)"
+grep -q "${id5}" "${work}/run.log" && die "collect: a new session surfaced another session's job"
+wait_terminal "${id5}" 10 || die "collect: the other session's job never finished"
+grep -q '"sessionId":"[^"]' "${state_root}/${id5}/status.json" \
+  || die "collect: the job status does not record its starting session"
+grep -q 'ADOPTED' "${state_root}/${id5}/log" || die "collect: the job output is missing from its log"
+echo "OK: session start prunes old jobs and keeps another session's job silent"
+
+# 5b. Reopening the session that started a job adopts it: a notice at
+# start, and the completion reported in that session when it ends.
+printf '%s' '[{"tool":"bash","args":{"command":"sleep 4; echo RESUMED","background":true}},{"text":"Started."}]' \
+  > "${work}/scenario.json"
+: > "${work}/requests.jsonl"
+mkfifo "${work}/in5b"
+(cd "${work}" && pi --mode rpc -ne --session-id check-owner "${extensions[@]}" --tools "${tools}" --model check/m) \
+  < "${work}/in5b" > "${work}/run5b.log" 2>&1 &
+pi_pid=$!
+exec 3>"${work}/in5b"
+printf '{"type":"prompt","message":"go"}\n' >&3
+for _ in $(seq 100); do [[ $(wc -l < "${work}/requests.jsonl") -ge 2 ]] && break; sleep 0.1; done
+id5b="$(job_id_of 2)"
+[[ -n "${id5b}" ]] || die "resume: the background call named no job"
+[[ "$(status_of "$id5b")" == "running" ]] || die "resume: job is not running at exit"
+exec 3>&-
+wait "${pi_pid}" 2>/dev/null || true
+run_sid check-owner '[{"text":"ok"},{"text":"Done."}]'
+[[ ${requests} -eq 2 ]] || { cat "${work}/run.log" >&2; die "resume: expected 2 model requests, got ${requests}"; }
+nth 2 | grep -q "Detached job ${id5b} finished" || die "resume: no completion message in the reopened session"
+nth 2 | grep -q 'RESUMED' || die "resume: the completion message lacks the job output"
+echo "OK: reopening the starting session adopts its job and reports its end"
+grep -q '"sessionFile":"[^"]*\.jsonl"' "${state_root}/${id5b}/status.json" \
+  || die "resume: the job status does not record its starting session file"
+
+# 5c. The same explicit --session-id in a different project is a different
+# session file: it neither adopts (no notice at start) nor reports (no
+# turn started) the first project's still-running job when it ends.
+mkdir -p "${work}/proj-a" "${work}/proj-b"
+printf '%s' '[{"tool":"bash","args":{"command":"sleep 5; echo SHARED_A","background":true}},{"text":"Started."}]' \
+  > "${work}/scenario.json"
+: > "${work}/requests.jsonl"
+mkfifo "${work}/in5c"
+(cd "${work}/proj-a" && pi --mode rpc -ne --session-id shared-check "${extensions[@]}" --tools "${tools}" --model check/m) \
+  < "${work}/in5c" > "${work}/run5c.log" 2>&1 &
+pi_pid=$!
+exec 3>"${work}/in5c"
+printf '{"type":"prompt","message":"go"}\n' >&3
+for _ in $(seq 100); do [[ $(wc -l < "${work}/requests.jsonl") -ge 2 ]] && break; sleep 0.1; done
+id5c="$(job_id_of 2)"
+[[ -n "${id5c}" ]] || die "shared-id: the background call named no job"
+[[ "$(status_of "$id5c")" == "running" ]] || die "shared-id: job is not running at exit"
+grep -q '"sessionFile":"[^"]*\.jsonl"' "${state_root}/${id5c}/status.json" \
+  || die "shared-id: the job status does not record its session file"
+exec 3>&-
+wait "${pi_pid}" 2>/dev/null || true
+run_sid_at "${work}/proj-b" shared-check '[{"text":"ok"}]' 10
+[[ ${requests} -eq 1 ]] || die "shared-id: the other project's job completion started a turn here (${requests} requests)"
+grep -q "${id5c}" "${work}/run.log" && die "shared-id: the other project surfaced this job at session start"
+wait_terminal "${id5c}" 10 || die "shared-id: the job never finished"
+grep -q 'SHARED_A' "${state_root}/${id5c}/log" || die "shared-id: the job output is missing from its log"
+echo "OK: a different project under the same --session-id neither adopts nor reports the job"
 
 # 6. background: true starts a job at once.
 run '[{"tool":"bash","args":{"command":"sleep 2; echo BGSTART","background":true}},{"text":"Waiting."},{"text":"Done."}]'

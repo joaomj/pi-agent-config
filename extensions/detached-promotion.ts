@@ -27,10 +27,17 @@
  *   for example under tmux at the operator's explicit request;
  * - writes its log and status under `$XDG_STATE_HOME/pi-detached/<id>/`
  *   (default `~/.local/state/pi-detached/`), never in the project or `/tmp`;
- * - reports its end to a live session with a backoff poll of the status
- *   file (2 s, 5 s, 15 s, then 60 s); the message carries the log tail and
- *   exit code. With no live session, the next session adopts still-running
- *   jobs and says so at start;
+ * - reports its end to the session that started it, with a backoff poll
+ *   of the status file (2 s, 5 s, 15 s, then 60 s); the message carries
+ *   the log tail and exit code. Each job records its starting session
+ *   (id and, for a persisted session, its session file — an explicit
+ *   `--session-id` alone is only unique within one project): reopening
+ *   that same session re-adopts its still-running jobs and
+ *   says so at start, while a different session never inherits a job,
+ *   even one started with the same explicit `--session-id` elsewhere —
+ *   no notice, no completion message. Another session's jobs stay
+ *   reachable only on request (`/jobs`, `job_tasks`, `job_output`);
+ *   jobs from before this record existed are treated the same way;
  * - is collected at session start and on every promotion: finished jobs
  *   are pruned after 24 h, and a job whose runner vanished with its whole
  *   group is marked failed. The runner's deadline is the only deadline
@@ -52,6 +59,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -59,7 +67,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type BashOperations,
@@ -80,7 +88,7 @@ const DEFAULT_DEADLINE_SECONDS = 1800; // fixed 30-minute hard cap
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 const BACKOFF_MS = [2000, 5000, 15000, 60000];
 const COMPLETION_TEXT =
-  "Its completion is reported automatically and starts your next turn: if nothing else is left to do, " +
+  "Its completion is reported automatically to this session and starts your next turn: if nothing else is left to do, " +
   "end your turn now instead of sleeping or polling.";
 const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "detached-runner.mjs");
 
@@ -101,6 +109,10 @@ function sanitize(text: string): string {
 type JobStatus = {
   state: string;
   id?: string;
+  /** Session that started the job; absent on jobs from before this was recorded. */
+  sessionId?: string;
+  /** Canonical path of the starting session's file; absent for in-memory sessions and older jobs. */
+  sessionFile?: string;
   command?: string;
   cwd?: string;
   startedAt?: number;
@@ -301,6 +313,41 @@ type Spawned = {
   deadlineAt: number;
 };
 
+/** Identity of the session behind `ctx`: its id and, when persisted, its canonical session-file path. */
+type SessionOwner = { sessionId?: string; sessionFile?: string };
+
+function sessionOwnerOf(ctx: any): SessionOwner {
+  const owner: SessionOwner = {};
+  try {
+    owner.sessionId = ctx?.sessionManager?.getSessionId?.() || undefined;
+  } catch {}
+  try {
+    const file = ctx?.sessionManager?.getSessionFile?.() || undefined;
+    if (file) {
+      try {
+        owner.sessionFile = realpathSync(file);
+      } catch {
+        owner.sessionFile = resolve(file);
+      }
+    }
+  } catch {}
+  return owner;
+}
+
+/**
+ * Whether a job status belongs to `owner`. A session id alone is not
+ * unique — Pi scopes an explicit `--session-id` to one project's session
+ * directory, so two projects can hold different session files under the
+ * same id. Persisted ownership therefore requires both the file and the
+ * id to match; the id-only fallback applies only when the current session
+ * has no file (in-memory) and the job recorded none either.
+ */
+function isOwnedBy(status: JobStatus | undefined, owner: SessionOwner): boolean {
+  if (!status || !owner.sessionId || status.sessionId !== owner.sessionId) return false;
+  if (owner.sessionFile) return status.sessionFile === owner.sessionFile;
+  return status.sessionFile === undefined;
+}
+
 export default function (pi: ExtensionAPI) {
   /** Per-session read offsets for `job_output`, by job id. */
   const offsets = new Map<string, number>();
@@ -361,8 +408,9 @@ export default function (pi: ExtensionAPI) {
 
   /**
    * Collect finished jobs older than the retention window and return the
-   * still-running jobs found, which the caller adopts (watches). Runs at
-   * session start and on promotion only; the runner enforces deadlines.
+   * still-running jobs found. Runs at session start and on promotion
+   * only; the runner enforces deadlines. Callers adopt (watch) only
+   * their own session's jobs.
    */
   function collect(): JobEntry[] {
     const running: JobEntry[] = [];
@@ -402,11 +450,17 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on("session_start", (_event, ctx) => {
-    const running = collect();
+    // Only this session's own jobs are adopted and reported here. A job
+    // from any other session (or predating the session record) stays
+    // silent in this session; it remains reachable via /jobs and the
+    // job_* tools when asked for by id.
+    const owner = sessionOwnerOf(ctx);
+    const all = collect();
+    const running = all.filter((entry) => isOwnedBy(entry.status, owner));
     for (const entry of running) watchJob(entry.id);
     if (running.length > 0) {
       ctx.ui.notify(
-        `detached-promotion: ${running.length} detached job(s) from earlier sessions are still running ` +
+        `detached-promotion: ${running.length} detached job(s) from this session are still running ` +
           `(${running.map((e) => e.id).join(", ")}). Their completion will be reported here; ` +
           "job_tasks lists them, job_kill stops one.",
         "info",
@@ -430,6 +484,7 @@ export default function (pi: ExtensionAPI) {
     cwd: string,
     env: NodeJS.ProcessEnv | undefined,
     deadlineSec: number,
+    owner: SessionOwner,
   ): Promise<Spawned> {
     const startedAt = Date.now();
     mkdirSync(stateRoot(), { recursive: true, mode: 0o700 });
@@ -449,6 +504,8 @@ export default function (pi: ExtensionAPI) {
     writeStatus(dir, {
       state: "running",
       id,
+      sessionId: owner.sessionId,
+      sessionFile: owner.sessionFile,
       command,
       cwd,
       startedAt,
@@ -504,6 +561,7 @@ export default function (pi: ExtensionAPI) {
   /** What one foreground call leaves behind when it promotes to a job. */
   type Run = {
     job?: Spawned;
+    owner?: SessionOwner;
     deadlineSec?: number;
     waitFor?: string;
     matched?: boolean;
@@ -519,7 +577,7 @@ export default function (pi: ExtensionAPI) {
       ) => {
         const { onData, signal, timeout, env } = options;
         if (signal?.aborted) throw new Error("aborted");
-        const spawned = await spawnJob(command, cwd, env, run.deadlineSec ?? deadlineSeconds());
+        const spawned = await spawnJob(command, cwd, env, run.deadlineSec ?? deadlineSeconds(), run.owner ?? {});
         const { dir, logPath, pid } = spawned;
 
         let logReadFd = openSync(logPath, "r");
@@ -701,7 +759,7 @@ export default function (pi: ExtensionAPI) {
       if (params.background) {
         const cap = deadlineSeconds();
         const deadlineSec = params.timeout !== undefined ? Math.min(params.timeout, cap) : cap;
-        const spawned = await spawnJob(params.command, ctx.cwd, undefined, deadlineSec);
+        const spawned = await spawnJob(params.command, ctx.cwd, undefined, deadlineSec, sessionOwnerOf(ctx));
         watchJob(spawned.id);
         return {
           content: [
@@ -721,6 +779,7 @@ export default function (pi: ExtensionAPI) {
       const run: Run = {
         waitFor: params.waitFor,
         matched: false,
+        owner: sessionOwnerOf(ctx),
         // A longer timeout becomes the job's deadline, as with background:true.
         deadlineSec: params.timeout !== undefined ? Math.min(params.timeout, deadlineSeconds()) : undefined,
       };

@@ -17,7 +17,9 @@ My rules, prompt templates, skills, and extensions for the
   reports when the work ends. The agent keeps working instead of waiting.
   A moved `bash` command becomes a detached job under
   [`detached-promotion`](extensions/detached-promotion.ts) that survives
-  closing Pi, ends within 30 minutes, and is cleaned up after 24 hours. See
+  closing Pi, ends within 30 minutes, reports its end only to the session
+  that started it (a different session never inherits it), and is cleaned
+  up after 24 hours. See
   [Background commands](docs/background-commands.md).
 - **One copy only.** [`duplicate-guard`](extensions/duplicate-guard.ts) stops
   Pi at startup, with both sources named, when the package is configured twice.

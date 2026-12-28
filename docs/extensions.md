@@ -23,7 +23,8 @@ provides `fffind` and `ffgrep`.
 [`detached-promotion`](../extensions/detached-promotion.ts) owns the `bash` tool:
 a command still running at the limit becomes a detached job that survives the
 session, ends within a fixed 30-minute deadline, and reports its end with the
-log tail. `background: true` starts such a job at once and `waitFor` promotes
+log tail to the session that started it (a different session never inherits
+it). `background: true` starts such a job at once and `waitFor` promotes
 when its text appears. It adds the `job_output`, `job_tasks`, and `job_kill`
 tools, the `/jobs` command, and the `ctrl+shift+b` shortcut.
 
