@@ -2,6 +2,29 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.18.0] - 2026-12-28
+
+### Added
+
+- feat: fast compaction — keep recent tail, point at the session log
+
+### Fixed
+
+- fix: ownership of detached jobs also requires the session file, not just its id
+- fix: keep excluded and abandoned-branch content out of the compaction note
+- fix: fail release check when native-package pins cannot be verified
+- fix: ship per-platform native search libraries alongside the bundled pi-fff
+- fix: bundle pi-fff and pi-permission-system into the npm tarball
+- fix: report detached jobs only to the session that started them
+- fix: find pinned browse CLI in npm-hoisted installs
+
+### Changed
+
+- docs: restore plan-file-guard removal at the owner's request
+- docs: README says detached jobs report only to their starting session
+- docs: pi update does not remove pi-cached-compaction — remove it explicitly
+- build(deps): bump @gotgenes/pi-permission-system from 41.0.0 to 58.1.0
+
 ## [v0.17.2] - 2026-12-27
 
 ### Changed
