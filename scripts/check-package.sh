@@ -7,9 +7,20 @@
 # With --release it also checks the release-only items: the shipped bash
 # policy decides each row of scripts/permission-probes.tsv as expected, the
 # user-browser skill runs the pinned browse CLI, a second package entry trips
-# the duplicate guard, no shipped skill has unparseable frontmatter, and the
+# the duplicate guard, no shipped skill has unparseable frontmatter, the
 # npm tarball contains the root files extensions read at runtime at startup
-# (AGENTS.md for shared-rules; a git install would not catch a missing one).
+# (AGENTS.md for shared-rules; a git install would not catch a missing one),
+# and a tarball installed the way Pi installs npm packages -- dependencies
+# hoisted to the installer's root, not inside this package -- still has
+# every extension path package.json points at (the bundled pi-fff and
+# pi-permission-system entries; a git install would not catch them missing,
+# because Pi installs a clone's dependencies inside the clone itself), the
+# platform-specific native packages pi-fff needs at runtime are pinned to
+# the versions of the bundled pi-fff and ffi-rs they serve, and the matching
+# native packages were hoisted next to the installed copy (a tarball packed
+# on one platform bundles only that platform's native search library, so on
+# any other platform's machine the bundled code must find its library among
+# the hoisted copies instead).
 # release.sh passes --release.
 #
 #   scripts/check-package.sh            check HEAD (smoke)
@@ -255,8 +266,130 @@ d=json.load(sys.stdin)
 entry=d[0] if isinstance(d,list) else next(iter(d.values()))
 print('\\n'.join(f['path'] for f in entry['files']))
 ")"
-  for required in AGENTS.md permissions/pi-permission-system.json package.json; do
-    grep -qx "${required}" <<<"${tarball_files}" || die "npm tarball is missing ${required}; extensions read it at runtime (see files in package.json)"
+  for required in AGENTS.md permissions/pi-permission-system.json package.json \
+      node_modules/@ff-labs/pi-fff/src/index.ts \
+      node_modules/@gotgenes/pi-permission-system/src/index.ts; do
+    grep -qx "${required}" <<<"${tarball_files}" || die "npm tarball is missing ${required}; extensions read it at runtime (see files and bundledDependencies in package.json)"
   done
+  # The bundled pi-fff loads its native library (and ffi-rs its native
+  # binding) by package name, resolving from the bundled copy upward. On a
+  # machine of a different platform than the one that packed the tarball,
+  # the bundled copy has no matching native package, so the hoisted copies
+  # installed from our optionalDependencies are the ones that must match
+  # the bundled pi-fff / ffi-rs versions. Fail the release if a dependency
+  # bump moved one without the other.
+  node - "${repo_root}" <<'EOF' || die "optionalDependencies native-package pins do not match the bundled pi-fff / ffi-rs versions (see above)"
+const { readFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const root = process.argv[2];
+const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const problems = [];
+const optional = pkg.optionalDependencies ?? {};
+if (!pkg.dependencies?.["@ff-labs/pi-fff"]) problems.push("dependencies has no @ff-labs/pi-fff pin to match");
+// The bundled copies are the source of truth for which native packages
+// exist and at what version: fff-node declares its fff-bin packages, ffi-rs
+// declares its @yuuang/ffi-rs-*. Resolve their manifests the way the
+// bundled code resolves them (from the bundled copy upward), not by
+// assuming a hoisted root node_modules/ffi-rs, and fail when either cannot
+// be found -- a check that cannot name the version it expects must not pass.
+function resolveManifest(name, fromDir) {
+  try {
+    const manifestPath = require.resolve(`${name}/package.json`, { paths: [fromDir, root] });
+    return { manifest: JSON.parse(readFileSync(manifestPath, "utf8")), dir: dirname(manifestPath) };
+  } catch {
+    return null;
+  }
+}
+function checkPins(resolved, name, prefix) {
+  if (!resolved) {
+    problems.push(`cannot determine bundled ${name} version: no ${name}/package.json resolves under ${root}; install dependencies before the release check`);
+    return null;
+  }
+  const { manifest } = resolved;
+  const expected = manifest.optionalDependencies ?? {};
+  if (Object.keys(expected).length === 0) {
+    problems.push(`bundled ${name} ${manifest.version} declares no optionalDependencies to match ${prefix}* pins against`);
+    return resolved;
+  }
+  for (const [pkgName, version] of Object.entries(expected)) {
+    if (!(pkgName in optional)) {
+      problems.push(`${pkgName} is missing from optionalDependencies, bundled ${name} ${manifest.version} needs it pinned at ${version}`);
+    } else if (optional[pkgName] !== version) {
+      problems.push(`${pkgName} is ${optional[pkgName]}, bundled ${name} is ${manifest.version}`);
+    }
+  }
+  for (const pkgName of Object.keys(optional)) {
+    if (pkgName.startsWith(prefix) && !(pkgName in expected)) {
+      problems.push(`${pkgName} is pinned in optionalDependencies but bundled ${name} ${manifest.version} declares no such native package`);
+    }
+  }
+  return resolved;
+}
+const fffNode = checkPins(
+  resolveManifest("@ff-labs/fff-node", join(root, "node_modules/@ff-labs/pi-fff")),
+  "@ff-labs/fff-node",
+  "@ff-labs/fff-bin-",
+);
+checkPins(resolveManifest("ffi-rs", fffNode ? fffNode.dir : root), "ffi-rs", "@yuuang/ffi-rs-");
+if (problems.length > 0) {
+  console.error(`check-package.sh: native-package pin problems:\n  ${problems.join("\n  ")}`);
+  process.exit(1);
+}
+console.log("OK (release): native search-library pins match the bundled pi-fff and ffi-rs versions");
+EOF
+  npm pack --quiet --pack-destination "${work}" --prefix "${repo_root}" >/dev/null
+  tarball_file="$(find "${work}" -maxdepth 1 -name '*.tgz' | head -n 1)"
+  [[ -n "${tarball_file}" ]] || die "npm pack produced no tarball to install"
+  mkdir -p "${work}/npm-root"
+  printf '{"name":"pi-extensions","private":true}' > "${work}/npm-root/package.json"
+  npm install --prefix "${work}/npm-root" --legacy-peer-deps --no-audit --no-fund "${tarball_file}" >/dev/null 2>&1 \
+    || die "installing the packed tarball into a scratch npm root failed"
+  node - "${work}/npm-root/node_modules/@joaomj/pi-agent-config" <<'EOF' || die "the npm-installed copy is missing extension paths its package.json points at; Pi silently skips missing paths, so bundled extensions would not load (see bundledDependencies in package.json)"
+const [dir] = process.argv.slice(2);
+const fs = require("node:fs"), path = require("node:path");
+const missing = require(path.join(dir, "package.json")).pi.extensions.filter((p) => !fs.existsSync(path.join(dir, p)));
+if (missing.length) { console.error(`check-package.sh: npm-installed copy missing extension paths: ${missing.join(", ")}`); process.exit(1); }
+console.log("OK (release): npm-installed copy has every extension path, including the bundled pi-fff and pi-permission-system entries");
+EOF
+  # Simulate this tarball packed on another platform: the bundled native
+  # packages are that platform's, so this machine's are absent from the
+  # installed copy. Install this machine's native packages next to the copy
+  # (what npm does from our optionalDependencies on a real install there --
+  # same-platform installs skip them because the bundled copies satisfy the
+  # dependency), delete the bundled native packages, and prove the bundled
+  # search code still loads its native library and binding by creating a
+  # finder, which resolves both by package name from the bundled copy upward.
+  installed_pkg="${work}/npm-root/node_modules/@joaomj/pi-agent-config"
+  # Ask before deleting anything: importing the bundled fff-node loads
+  # ffi-rs, whose native binding is about to be deleted from the copy.
+  fff_bin="$(node --input-type=module -e 'import(process.argv[1]).then((m) => console.log(m.getNpmPackageName()))' "file://${installed_pkg}/node_modules/@ff-labs/fff-node/dist/index.js")" \
+    || die "cannot ask the bundled fff-node which native search library this machine needs"
+  native_pkgs=()
+  while IFS= read -r native_pkg; do native_pkgs+=("${native_pkg}"); done < <(node -e '
+const pkg = require(process.argv[1]);
+const names = Object.keys(pkg.optionalDependencies ?? {}).filter((n) => n.startsWith("@yuuang/ffi-rs-"));
+console.log([`${process.argv[2]}@${pkg.optionalDependencies[process.argv[2]]}`, ...names.map((n) => `${n}@${pkg.optionalDependencies[n]}`)].join("\n"));
+' "${installed_pkg}/package.json" "${fff_bin}")
+  npm install --prefix "${work}/npm-root" --ignore-scripts --no-audit --no-fund --force "${native_pkgs[@]}" >/dev/null 2>&1 \
+    || die "installing this machine's native search packages next to the npm-installed copy failed"
+  rm -rf "${installed_pkg}"/node_modules/@ff-labs/fff-bin-* "${installed_pkg}"/node_modules/@yuuang/ffi-rs-*
+  mkdir -p "${work}/scan"
+  touch "${work}/scan/needle.txt"
+  node - "${installed_pkg}/node_modules/@ff-labs/fff-node/dist/index.js" "${work}/scan" <<'EOF' || die "the bundled search code could not load its native library / binding from the copies installed next to it; file search would fail on a machine unlike the packing one"
+const [entry, dir] = process.argv.slice(2);
+const { FileFinder } = await import(`file://${entry}`);
+const created = FileFinder.create({ basePath: dir });
+if (!created.ok) { console.error(`check-package.sh: FileFinder.create failed: ${created.error}`); process.exit(1); }
+const finder = created.value;
+await finder.waitForScan(5000);
+const search = finder.fileSearch("needle");
+finder.destroy();
+if (!search.ok) { console.error(`check-package.sh: fileSearch failed: ${search.error}`); process.exit(1); }
+if (!search.value.items.some((item) => item.relativePath.endsWith("needle.txt"))) {
+  console.error(`check-package.sh: fileSearch did not find needle.txt (got ${JSON.stringify(search.value.items.map((i) => i.relativePath))})`);
+  process.exit(1);
+}
+console.log("OK (release): bundled search code loads its native library from the copies installed next to the npm-installed copy (foreign-packed tarball simulation)");
+EOF
   echo "OK (release): permission probes match, pinned browse CLI runs, duplicate-guard names the entries to remove, skill frontmatter parses, npm tarball contains runtime-read files"
 fi
