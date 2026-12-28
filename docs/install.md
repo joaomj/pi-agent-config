@@ -98,6 +98,14 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    entry also removes any filter such as `"extensions": []` that turned off
    its extensions.
 
+   Also remove `npm:pi-cached-compaction` if it is listed: this package's
+   `fast-compaction` extension replaces it (see
+   [Fast compaction](extensions.md#fast-compaction)), and two compaction
+   handlers must not run together. Delete the old local extensions
+   `~/.pi/agent/extensions/exit.ts` and
+   `~/.pi/agent/extensions/plan-file-guard.ts` if they exist; they are not
+   installed by this package any more.
+
    Do not remove `npm:pi-subagents` if `pi list` shows it. This package
    does not bundle it, and `/swarm` needs it. The package bundles
    `@gotgenes/pi-permission-system`, so a separate

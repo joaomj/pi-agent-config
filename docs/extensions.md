@@ -91,6 +91,38 @@ Known gap: an option between `git commit` and its message, such as `--author`
 or `--no-gpg-sign`, is not matched by any rule. The global `commit.gpgsign`
 default is the backstop.
 
+### Fast compaction
+
+[`fast-compaction`](../extensions/fast-compaction.ts) replaces Pi's compaction
+summarizer — and the separately installed `pi-cached-compaction`, which this
+section supersedes. On every compaction (manual or automatic) it makes **no
+model call**: Pi's preparation already chose the cut point
+(`compaction.keepRecentTokens`, 20,000 tokens by default), so it keeps those
+recent messages word for word and swaps everything older for a short note
+naming this session's log file (`ctx.sessionManager.getSessionFile()`), in
+which Pi preserves the whole conversation verbatim as JSONL. The note tells
+the agent to search that file for earlier decisions and their reasons, paths
+already tried and ruled out, exact errors and wording, and full tool output
+— rather than guess — and says the kept recent messages win where they
+disagree with the older log. Cost is a few hundred note tokens; wall time is
+the entry write.
+
+Two consequences to know:
+
+- An in-memory session has no log file, so there the extension steps aside
+  and Pi's summarizer runs as before.
+- Do not keep `pi-cached-compaction` installed alongside it (`pi remove
+  npm:pi-cached-compaction`, and drop its `cachedCompaction` settings key):
+  two `session_before_compact` handlers fight over one compaction result.
+
+The old local extensions `~/.pi/agent/extensions/exit.ts` (a `/exit` alias;
+Pi already has `/quit`) and `plan-file-guard.ts` (stopped `PLAN-*.md` files
+being committed) are not shipped and should be deleted where present: the
+permission policy below already denies committing a named `PLAN-*.md` file
+and denies bulk `git add`, which is the same protection without a standing
+guard. `scripts/check-fast-compaction.sh` checks the handler passes the
+kept tail through and steps aside without a session file.
+
 ### User browser
 
 [`@opencode/browse`](https://github.com/anomalyco/browse) 0.5.2 provides the

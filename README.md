@@ -30,6 +30,12 @@ My rules, prompt templates, skills, and extensions for the
   writes a short title after the first reply. Session lists then show the
   project and the task, for example pi-courier's `/sessions` on the phone.
   A name from `/name` or `--name` is kept.
+- **Compaction in seconds, for free.** [`fast-compaction`](extensions/fast-compaction.ts)
+  makes no model call to shrink the conversation: it keeps the most recent
+  20,000 tokens (Pi's `compaction.keepRecentTokens`) word for word and replaces
+  the rest with a note pointing at the session's full log file, so the agent
+  can search its own earlier decisions, tried-and-rejected paths, and exact
+  tool output on demand instead of paying to summarize them.
 - **Tickets to PRs with two decisions.** `/skill:ticket <ticket>...` carries
   one or more tickets from any tracker, a file, or pasted text through
   contract, code, and open PRs. CI, review, and merge stay with you. You
