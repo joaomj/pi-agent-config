@@ -60,12 +60,11 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    package's `fast-compaction`. Removing it also drops its entry from your
    settings; delete a leftover `"cachedCompaction"` settings key by hand
    if one remains. Delete the old local extensions
-   `~/.pi/agent/extensions/exit.ts` and
-   `~/.pi/agent/extensions/startup-time.ts.disabled` if they exist; neither
-   is shipped any more, and the last one is not even loaded. Keep
-   `~/.pi/agent/extensions/plan-file-guard.ts` if it exists: the permission
-   policy is **not** the same protection (see
-   [Fast compaction](extensions.md#fast-compaction)).
+   `~/.pi/agent/extensions/exit.ts`, `~/.pi/agent/extensions/plan-file-guard.ts`,
+   and `~/.pi/agent/extensions/startup-time.ts.disabled` if they exist; none
+   is shipped any more, and the last one is not even loaded. (The permission
+   policy is not the same protection as `plan-file-guard.ts` — see
+   [Fast compaction](extensions.md#fast-compaction).)
 
 2. Update, then restart Pi:
 
@@ -163,9 +162,9 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    handlers must not run together. Delete the old local extensions
    `~/.pi/agent/extensions/exit.ts` and
    `~/.pi/agent/extensions/startup-time.ts.disabled` if they exist; they are
-   not installed by this package any more. Keep
-   `~/.pi/agent/extensions/plan-file-guard.ts` if it exists: the permission
-   policy is **not** the same protection (see
+   not installed by this package any more. This includes
+   `~/.pi/agent/extensions/plan-file-guard.ts` if it exists (the permission
+   policy is not the same protection — see
    [Fast compaction](extensions.md#fast-compaction)).
 
    Do not remove `npm:pi-subagents` if `pi list` shows it. This package

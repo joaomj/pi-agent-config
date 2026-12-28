@@ -129,16 +129,17 @@ Two consequences to know:
   `pi list` shows none left, on every install and upgrade path (see
   [Remove `pi-cached-compaction` (every path)](install.md#remove-pi-cached-compaction-every-path)).
 
-The old local extension `~/.pi/agent/extensions/exit.ts` (a `/exit` alias;
-Pi already has `/quit`) is not shipped and should be deleted where present.
-Keep `plan-file-guard.ts` where present: it is **not** replaced by the
-permission policy here. The policy only denies `PLAN-*.md` when the filename
-appears in the `git add` or `git commit` command text, and denies a few
-bulk `git add` forms; it does not inspect the staged files, so a
-`PLAN-*.md` file staged earlier still commits silently under a plain
-`git commit -m ...` (the shipped probe expects `allow` there). The local
-guard checked the staged filenames before every commit and the worktree
-for `git commit -a` / `git add -u`, which nothing shipped replaces.
+The old local extensions `~/.pi/agent/extensions/exit.ts` (a `/exit` alias;
+Pi already has `/quit`) and `plan-file-guard.ts` are not shipped and should
+be deleted where present, as the package owner decided. Note the permission
+policy is **not** the same protection as `plan-file-guard.ts`: it only
+denies `PLAN-*.md` when the filename appears in the `git add` or
+`git commit` command text, and denies a few bulk `git add` forms; it does
+not inspect the staged files, so a `PLAN-*.md` file staged earlier still
+commits silently under a plain `git commit -m ...` (the shipped probe
+expects `allow` there). The local guard checked the staged filenames
+before every commit and the worktree for `git commit -a` / `git add -u`,
+which nothing shipped replaces — that gap is accepted by the owner.
 `scripts/check-fast-compaction.sh` checks the handler passes the kept tail
 through, writes a snapshot that exposes no `!!` output or edited-away
 content, and steps aside without a session file or a writable snapshot.
