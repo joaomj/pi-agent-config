@@ -60,5 +60,27 @@
   "bundledDependencies": [
     "@ff-labs/pi-fff",
     "@gotgenes/pi-permission-system"
-  ]
+  ],
+  "optionalDependencies": {
+    "@ff-labs/fff-bin-android-arm64": "0.12.1",
+    "@ff-labs/fff-bin-darwin-arm64": "0.12.1",
+    "@ff-labs/fff-bin-darwin-x64": "0.12.1",
+    "@ff-labs/fff-bin-linux-arm64-gnu": "0.12.1",
+    "@ff-labs/fff-bin-linux-arm64-musl": "0.12.1",
+    "@ff-labs/fff-bin-linux-x64-gnu": "0.12.1",
+    "@ff-labs/fff-bin-linux-x64-musl": "0.12.1",
+    "@ff-labs/fff-bin-win32-arm64": "0.12.1",
+    "@ff-labs/fff-bin-win32-x64": "0.12.1",
+    "@yuuang/ffi-rs-android-arm64": "1.3.7",
+    "@yuuang/ffi-rs-darwin-arm64": "1.3.7",
+    "@yuuang/ffi-rs-darwin-x64": "1.3.7",
+    "@yuuang/ffi-rs-linux-arm-gnueabihf": "1.3.7",
+    "@yuuang/ffi-rs-linux-arm64-gnu": "1.3.7",
+    "@yuuang/ffi-rs-linux-arm64-musl": "1.3.7",
+    "@yuuang/ffi-rs-linux-x64-gnu": "1.3.7",
+    "@yuuang/ffi-rs-linux-x64-musl": "1.3.7",
+    "@yuuang/ffi-rs-win32-arm64-msvc": "1.3.7",
+    "@yuuang/ffi-rs-win32-ia32-msvc": "1.3.7",
+    "@yuuang/ffi-rs-win32-x64-msvc": "1.3.7"
+  }
 }
