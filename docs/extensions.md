@@ -114,6 +114,10 @@ Two consequences to know:
 - Do not keep `pi-cached-compaction` installed alongside it (`pi remove
   npm:pi-cached-compaction`, and drop its `cachedCompaction` settings key):
   two `session_before_compact` handlers fight over one compaction result.
+  `pi update --extensions` does not remove it — update only refreshes the
+  packages already listed, and this is a separate entry — so remove it
+  explicitly on every machine (see
+  [Upgrade the installed package](install.md#upgrade-the-installed-package)).
 
 The old local extensions `~/.pi/agent/extensions/exit.ts` (a `/exit` alias;
 Pi already has `/quit`) and `plan-file-guard.ts` (stopped `PLAN-*.md` files
