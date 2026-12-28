@@ -37,8 +37,10 @@ code and the log tail starts the next turn. The extension polls the status
 file with backoff (2 s, 5 s, 15 s, then 60 s). Each job records the session
 that started it. If that session is closed and later reopened, it adopts
 its still-running jobs, says so at start, and reports their ends. A
-different session never inherits a job: no notice at start and no
-completion message in the middle of unrelated work. The job still runs to
+different session never inherits a job — including a different project
+started with the same explicit `--session-id`, since the record names the
+session file as well as the id: no notice at start and no completion
+message in the middle of unrelated work. The job still runs to
 completion, and its output remains available on request (below).
 
 At session start and on every promotion, finished jobs are pruned after

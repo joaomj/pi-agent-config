@@ -29,9 +29,12 @@
  *   (default `~/.local/state/pi-detached/`), never in the project or `/tmp`;
  * - reports its end to the session that started it, with a backoff poll
  *   of the status file (2 s, 5 s, 15 s, then 60 s); the message carries
- *   the log tail and exit code. Each job records its starting session:
- *   reopening that same session re-adopts its still-running jobs and
- *   says so at start, while a different session never inherits a job —
+ *   the log tail and exit code. Each job records its starting session
+ *   (id and, for a persisted session, its session file — an explicit
+ *   `--session-id` alone is only unique within one project): reopening
+ *   that same session re-adopts its still-running jobs and
+ *   says so at start, while a different session never inherits a job,
+ *   even one started with the same explicit `--session-id` elsewhere —
  *   no notice, no completion message. Another session's jobs stay
  *   reachable only on request (`/jobs`, `job_tasks`, `job_output`);
  *   jobs from before this record existed are treated the same way;
@@ -56,6 +59,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -63,7 +67,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type BashOperations,
@@ -107,6 +111,8 @@ type JobStatus = {
   id?: string;
   /** Session that started the job; absent on jobs from before this was recorded. */
   sessionId?: string;
+  /** Canonical path of the starting session's file; absent for in-memory sessions and older jobs. */
+  sessionFile?: string;
   command?: string;
   cwd?: string;
   startedAt?: number;
@@ -307,13 +313,39 @@ type Spawned = {
   deadlineAt: number;
 };
 
-/** The id of the session behind `ctx`, if it exposes one. */
-function sessionIdOf(ctx: any): string | undefined {
+/** Identity of the session behind `ctx`: its id and, when persisted, its canonical session-file path. */
+type SessionOwner = { sessionId?: string; sessionFile?: string };
+
+function sessionOwnerOf(ctx: any): SessionOwner {
+  const owner: SessionOwner = {};
   try {
-    return ctx?.sessionManager?.getSessionId?.() || undefined;
-  } catch {
-    return undefined;
-  }
+    owner.sessionId = ctx?.sessionManager?.getSessionId?.() || undefined;
+  } catch {}
+  try {
+    const file = ctx?.sessionManager?.getSessionFile?.() || undefined;
+    if (file) {
+      try {
+        owner.sessionFile = realpathSync(file);
+      } catch {
+        owner.sessionFile = resolve(file);
+      }
+    }
+  } catch {}
+  return owner;
+}
+
+/**
+ * Whether a job status belongs to `owner`. A session id alone is not
+ * unique — Pi scopes an explicit `--session-id` to one project's session
+ * directory, so two projects can hold different session files under the
+ * same id. Persisted ownership therefore requires both the file and the
+ * id to match; the id-only fallback applies only when the current session
+ * has no file (in-memory) and the job recorded none either.
+ */
+function isOwnedBy(status: JobStatus | undefined, owner: SessionOwner): boolean {
+  if (!status || !owner.sessionId || status.sessionId !== owner.sessionId) return false;
+  if (owner.sessionFile) return status.sessionFile === owner.sessionFile;
+  return status.sessionFile === undefined;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -422,9 +454,9 @@ export default function (pi: ExtensionAPI) {
     // from any other session (or predating the session record) stays
     // silent in this session; it remains reachable via /jobs and the
     // job_* tools when asked for by id.
-    const owner = sessionIdOf(ctx);
+    const owner = sessionOwnerOf(ctx);
     const all = collect();
-    const running = owner === undefined ? [] : all.filter((entry) => entry.status?.sessionId === owner);
+    const running = all.filter((entry) => isOwnedBy(entry.status, owner));
     for (const entry of running) watchJob(entry.id);
     if (running.length > 0) {
       ctx.ui.notify(
@@ -452,7 +484,7 @@ export default function (pi: ExtensionAPI) {
     cwd: string,
     env: NodeJS.ProcessEnv | undefined,
     deadlineSec: number,
-    sessionId: string | undefined,
+    owner: SessionOwner,
   ): Promise<Spawned> {
     const startedAt = Date.now();
     mkdirSync(stateRoot(), { recursive: true, mode: 0o700 });
@@ -472,7 +504,8 @@ export default function (pi: ExtensionAPI) {
     writeStatus(dir, {
       state: "running",
       id,
-      sessionId,
+      sessionId: owner.sessionId,
+      sessionFile: owner.sessionFile,
       command,
       cwd,
       startedAt,
@@ -528,7 +561,7 @@ export default function (pi: ExtensionAPI) {
   /** What one foreground call leaves behind when it promotes to a job. */
   type Run = {
     job?: Spawned;
-    sessionId?: string;
+    owner?: SessionOwner;
     deadlineSec?: number;
     waitFor?: string;
     matched?: boolean;
@@ -544,7 +577,7 @@ export default function (pi: ExtensionAPI) {
       ) => {
         const { onData, signal, timeout, env } = options;
         if (signal?.aborted) throw new Error("aborted");
-        const spawned = await spawnJob(command, cwd, env, run.deadlineSec ?? deadlineSeconds(), run.sessionId);
+        const spawned = await spawnJob(command, cwd, env, run.deadlineSec ?? deadlineSeconds(), run.owner ?? {});
         const { dir, logPath, pid } = spawned;
 
         let logReadFd = openSync(logPath, "r");
@@ -726,7 +759,7 @@ export default function (pi: ExtensionAPI) {
       if (params.background) {
         const cap = deadlineSeconds();
         const deadlineSec = params.timeout !== undefined ? Math.min(params.timeout, cap) : cap;
-        const spawned = await spawnJob(params.command, ctx.cwd, undefined, deadlineSec, sessionIdOf(ctx));
+        const spawned = await spawnJob(params.command, ctx.cwd, undefined, deadlineSec, sessionOwnerOf(ctx));
         watchJob(spawned.id);
         return {
           content: [
@@ -746,7 +779,7 @@ export default function (pi: ExtensionAPI) {
       const run: Run = {
         waitFor: params.waitFor,
         matched: false,
-        sessionId: sessionIdOf(ctx),
+        owner: sessionOwnerOf(ctx),
         // A longer timeout becomes the job's deadline, as with background:true.
         deadlineSec: params.timeout !== undefined ? Math.min(params.timeout, deadlineSeconds()) : undefined,
       };

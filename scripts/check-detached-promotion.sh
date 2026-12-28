@@ -15,7 +15,9 @@
 # 5. A job finished over 24 h ago is pruned at session start. A job still
 #    running from another session is neither surfaced nor reported in a
 #    new session, but reopening the session that started it adopts it
-#    and reports its end there.
+#    and reports its end there. The record names the starting session by
+#    id and session file, so a different project reusing the same explicit
+#    `--session-id` does not inherit the job either (5c).
 # 6. `background: true` starts a job at once and reports its completion.
 # 7. `waitFor` returns when the text appears and the job keeps running; a
 #    command that ends without the text says it never appeared.
@@ -102,6 +104,17 @@ run_sid() {
   : > "${work}/requests.jsonl"
   { echo '{"type":"prompt","message":"go"}'; sleep 8; } \
     | (cd "${work}" && pi --mode rpc -ne --session-id "$1" "${extensions[@]}" --tools "${tools}" --model check/m) \
+    > "${work}/run.log" 2>&1 || { tail -20 "${work}/run.log" >&2; die "pi exited with an error"; }
+  requests=$(wc -l < "${work}/requests.jsonl")
+}
+# run_sid_at <dir> <session-id> <scenario json> [window seconds]: like
+# run_sid, but in <dir> — a different project, hence a different session
+# file even under the same explicit --session-id.
+run_sid_at() {
+  printf '%s' "$3" > "${work}/scenario.json"
+  : > "${work}/requests.jsonl"
+  { echo '{"type":"prompt","message":"go"}'; sleep "${4:-8}"; } \
+    | (cd "$1" && pi --mode rpc -ne --session-id "$2" "${extensions[@]}" --tools "${tools}" --model check/m) \
     > "${work}/run.log" 2>&1 || { tail -20 "${work}/run.log" >&2; die "pi exited with an error"; }
   requests=$(wc -l < "${work}/requests.jsonl")
 }
@@ -275,6 +288,36 @@ run_sid check-owner '[{"text":"ok"},{"text":"Done."}]'
 nth 2 | grep -q "Detached job ${id5b} finished" || die "resume: no completion message in the reopened session"
 nth 2 | grep -q 'RESUMED' || die "resume: the completion message lacks the job output"
 echo "OK: reopening the starting session adopts its job and reports its end"
+grep -q '"sessionFile":"[^"]*\.jsonl"' "${state_root}/${id5b}/status.json" \
+  || die "resume: the job status does not record its starting session file"
+
+# 5c. The same explicit --session-id in a different project is a different
+# session file: it neither adopts (no notice at start) nor reports (no
+# turn started) the first project's still-running job when it ends.
+mkdir -p "${work}/proj-a" "${work}/proj-b"
+printf '%s' '[{"tool":"bash","args":{"command":"sleep 5; echo SHARED_A","background":true}},{"text":"Started."}]' \
+  > "${work}/scenario.json"
+: > "${work}/requests.jsonl"
+mkfifo "${work}/in5c"
+(cd "${work}/proj-a" && pi --mode rpc -ne --session-id shared-check "${extensions[@]}" --tools "${tools}" --model check/m) \
+  < "${work}/in5c" > "${work}/run5c.log" 2>&1 &
+pi_pid=$!
+exec 3>"${work}/in5c"
+printf '{"type":"prompt","message":"go"}\n' >&3
+for _ in $(seq 100); do [[ $(wc -l < "${work}/requests.jsonl") -ge 2 ]] && break; sleep 0.1; done
+id5c="$(job_id_of 2)"
+[[ -n "${id5c}" ]] || die "shared-id: the background call named no job"
+[[ "$(status_of "$id5c")" == "running" ]] || die "shared-id: job is not running at exit"
+grep -q '"sessionFile":"[^"]*\.jsonl"' "${state_root}/${id5c}/status.json" \
+  || die "shared-id: the job status does not record its session file"
+exec 3>&-
+wait "${pi_pid}" 2>/dev/null || true
+run_sid_at "${work}/proj-b" shared-check '[{"text":"ok"}]' 10
+[[ ${requests} -eq 1 ]] || die "shared-id: the other project's job completion started a turn here (${requests} requests)"
+grep -q "${id5c}" "${work}/run.log" && die "shared-id: the other project surfaced this job at session start"
+wait_terminal "${id5c}" 10 || die "shared-id: the job never finished"
+grep -q 'SHARED_A' "${state_root}/${id5c}/log" || die "shared-id: the job output is missing from its log"
+echo "OK: a different project under the same --session-id neither adopts nor reports the job"
 
 # 6. background: true starts a job at once.
 run '[{"tool":"bash","args":{"command":"sleep 2; echo BGSTART","background":true}},{"text":"Waiting."},{"text":"Done."}]'
