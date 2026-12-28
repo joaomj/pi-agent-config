@@ -48,7 +48,8 @@
       "extensions/shared-rules.ts",
       "extensions/ticket-harness.ts",
       "node_modules/@ff-labs/pi-fff/src/index.ts",
-      "extensions/detached-promotion.ts"
+      "extensions/detached-promotion.ts",
+      "extensions/fast-compaction.ts"
     ]
   },
   "devDependencies": {

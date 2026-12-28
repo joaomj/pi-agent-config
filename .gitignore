@@ -81,6 +81,7 @@ versions.lock
 !/extensions/proton-pass-placeholders.ts
 !/extensions/detached-promotion.ts
 !/extensions/detached-runner.mjs
+!/extensions/fast-compaction.ts
 /telemetry.json.example
 /.env.example
 /scripts/sync.mjs
