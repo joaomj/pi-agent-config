@@ -15,9 +15,15 @@
  *   and `&`; each unit is judged on its own, after stripping leading
  *   assignments and wrappers (`env FOO=1`, `time`, `timeout 30`, `nice`)
  *   and `git` global options (`git -C <dir> push` judges as `git push`).
- *   Command substitutions are judged too. Path arguments (including
- *   redirect targets) are judged against the `path` rules, so a credential
- *   file named anywhere in a command is denied whatever the command is.
+ *   Command substitutions (including process substitutions) are judged
+ *   too, as is the payload of `bash -c <payload>`: the payload is judged
+ *   as its own command instead of inheriting the shell's blanket allow.
+ *   Units that hand a command to another program without the gate seeing
+ *   it as a unit — `find -exec`, awk `system(`, sed's `e` command — ask
+ *   rather than inherit a blanket allow. Path arguments (including
+ *   redirect targets) are judged against the `path` rules, resolving
+ *   relative paths against the working directory, so a credential file
+ *   named anywhere in a command is denied whatever the command is.
  * - An "ask" prompts once for the whole call: `y` yes once, `s` yes for
  *   the suggested patterns for this session, `n` no, `r` no with a reason
  *   (the reason is returned to the agent so it can change approach).
@@ -41,7 +47,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Input, matchesKey } from "@earendil-works/pi-tui";
@@ -167,7 +173,12 @@ function matchSurface(policy: Policy, surface: string, value: string): GateCheck
 function pathVariants(value: string): string[] {
   const trimmed = value.trim().replace(/^["']|["']$/g, "");
   const expanded = trimmed === "~" ? homedir() : trimmed.startsWith("~/") ? join(homedir(), trimmed.slice(2)) : trimmed;
-  return expanded === trimmed ? [trimmed] : [trimmed, expanded];
+  const variants = expanded === trimmed ? [trimmed] : [trimmed, expanded];
+  // A bare relative path (`.ssh/config`) names a file under the working
+  // directory; resolve it so it is judged like the absolute path it is.
+  if (trimmed && !trimmed.startsWith("/") && !trimmed.startsWith("~") && !trimmed.includes("://")
+    && !/[*$?]/.test(trimmed)) variants.push(resolve(process.cwd(), trimmed));
+  return [...new Set(variants)];
 }
 
 function checkPath(policy: Policy, value: string): GateCheck {
@@ -206,8 +217,31 @@ function splitTopLevel(command: string): string[] {
   return units;
 }
 
+/** The delimiter of an unquoted `<<WORD` on this line, if any. */
+function heredocDelimiter(line: string): string | undefined {
+  let quote: string | undefined;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === quote && line[i - 1] !== "\\") quote = undefined;
+      continue;
+    }
+    if (ch === "\\") { i++; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch !== "<" || line[i + 1] !== "<" || line[i + 2] === "<") continue;
+    let j = i + 2;
+    if (line[j] === "-") j++;
+    while (line[j] === " " || line[j] === "\t") j++;
+    if (line[j] === "'" || line[j] === '"') j++;
+    const match = line.slice(j).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+    if (match) return match[0];
+    i = j;
+  }
+  return undefined;
+}
+
 /** Drop here-doc bodies: the first line stays, the body cannot be mistaken for commands. */
-function stripHeredocs(command: string): string {
+function stripHeredocs(command: string): { text: string; unterminated: boolean } {
   const lines = command.split("\n");
   const out: string[] = [];
   let delimiter: string | undefined;
@@ -216,17 +250,18 @@ function stripHeredocs(command: string): string {
       if (line.trim() === delimiter) delimiter = undefined;
       continue;
     }
-    const match = line.match(/<<-?\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?/);
-    if (match) delimiter = match[1];
+    const found = heredocDelimiter(line);
+    if (found) delimiter = found;
     out.push(line);
   }
-  return out.join("\n");
+  return { text: out.join("\n"), unterminated: delimiter !== undefined };
 }
 
 /** Inner commands of `$(...)` and backticks, judged beside the outer unit. */
 function substitutionUnits(command: string): string[] {
   const out: string[] = [];
   for (const match of command.matchAll(/\$\(([^()]*(?:\(([^()]*)\)[^()]*)*)\)/g)) out.push(match[0].slice(2, -1));
+  for (const match of command.matchAll(/[<>]\(([^()]*(?:\(([^()]*)\)[^()]*)*)\)/g)) out.push(match[0].slice(2, -1));
   for (const match of command.matchAll(/`([^`]*)`/g)) out.push(match[1]);
   return out;
 }
@@ -282,6 +317,62 @@ function normalizeUnit(raw: string): string {
   return tokens.join(" ");
 }
 
+const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+
+/**
+ * How a shell unit takes its code: a `-c` payload to judge as its own
+ * command, stdin (`-s`, nothing to judge), or a script file / nothing
+ * (the unit itself is judged).
+ */
+function shellCode(tokens: string[]): { kind: "command"; payload: string } | { kind: "stdin" } | undefined {
+  if (!SHELLS.has(tokens[0])) return undefined;
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === "--") return undefined;
+    if (!token.startsWith("-") || token === "-") return undefined;
+    if (token === "-o" || token === "+o") { i++; continue; }
+    if (!/^-[A-Za-z]+$/.test(token)) continue;
+    if (token.includes("c")) {
+      const payload = tokens.slice(i + 1).join(" ");
+      return payload ? { kind: "command", payload } : { kind: "stdin" };
+    }
+    if (token.includes("s")) return { kind: "stdin" };
+  }
+  return undefined;
+}
+
+/** Whether a sed unit executes a command (`e` command, or the `e` substitution flag). */
+function sedExecutes(tokens: string[]): boolean {
+  const scripts: string[] = [];
+  let sawPositional = false;
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === "-e" || token === "--expression") { if (tokens[i + 1]) scripts.push(tokens[i + 1]); i++; continue; }
+    if (token.startsWith("-e") && token.length > 2) { scripts.push(token.slice(2)); continue; }
+    if (token === "-f" || token === "--file") { i++; continue; }
+    if (token.startsWith("-")) continue;
+    if (!sawPositional) { scripts.push(token); sawPositional = true; }
+  }
+  return scripts.some((script) =>
+    /(?:^|[;{}0-9,$])\s*e(?:\s|$|;)/.test(script) || /s\/[^/]*\/[^/]*\/[a-z]*e(?:\s|$|;)/.test(script));
+}
+
+/**
+ * A unit that hands a command to another program so the gate never sees
+ * it as a unit of its own: `find -exec`, awk `system(`, sed executing.
+ * Such a unit must not inherit a blanket allow.
+ */
+function executorAsk(tokens: string[], normalized: string): string | undefined {
+  const [head] = tokens;
+  if (head === "find" && tokens.some((t) => ["-exec", "-execdir", "-ok", "-okdir"].includes(t)))
+    return "find *-exec*";
+  if (["awk", "gawk", "mawk", "nawk"].includes(head) && /system\s*\(/.test(normalized))
+    return "awk*system(*";
+  if (head === "sed" && sedExecutes(tokens))
+    return "sed*e*";
+  return undefined;
+}
+
 /** Path arguments inside a unit (including redirect targets) that the path rules judge. */
 function pathChecks(policy: Policy, unit: string): GateCheck[] {
   const out: GateCheck[] = [];
@@ -304,7 +395,8 @@ interface BashUnit {
 }
 
 function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overall: GateCheck; askUnits: BashUnit[] } {
-  const raws = [...splitTopLevel(stripHeredocs(command)), ...substitutionUnits(command)];
+  const heredoc = stripHeredocs(command);
+  const raws = [...splitTopLevel(heredoc.text), ...substitutionUnits(command)];
   const bashMap = asMap(policy.permission?.bash);
   let seenCd = false;
   const units: BashUnit[] = [];
@@ -319,6 +411,18 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
       hasPrecedingCd: seenCd && !isCd,
     };
     if (isCd) seenCd = true;
+    // A shell's `-c` payload is judged as its own command; a `-s` shell
+    // reads unauditable code from stdin, and a unit that executes through
+    // another program (`find -exec`, awk `system(`, sed `e`) cannot be
+    // judged from the outer unit — none of them keeps a blanket allow.
+    const tokens = tokenize(normalized);
+    const shell = shellCode(tokens);
+    if (shell?.kind === "command") {
+      unit.check = { ...bashUnits(policy, shell.payload).overall };
+    } else if (unit.check.state === "allow") {
+      const forcing = shell?.kind === "stdin" ? `${tokens[0]} -s*` : executorAsk(tokens, normalized);
+      if (forcing) unit.check = { state: "ask", matchedPattern: forcing, reason: `This command runs other commands the gate cannot judge (${normalized}); approval asks for them.` };
+    }
     // A credential path named anywhere denies (or asks) regardless of the command.
     for (const pathCheck of pathChecks(policy, normalized)) {
       if (pathCheck.state === "deny") { unit.check = { ...pathCheck, reason: pathCheck.reason ?? `Path ${pathCheck.matchedPattern ?? ""} is denied.` }; break; }
@@ -326,6 +430,10 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
     }
     units.push(unit);
   }
+  // An unterminated heredoc hides the tail of the command from the gate;
+  // fail closed and ask rather than judge only the first line.
+  if (heredoc.unterminated)
+    units.push({ raw: command, normalized: command.trim().split("\n")[0], check: { state: "ask", matchedPattern: "*<<*", reason: "This command has a here-doc with no closing delimiter, so the gate cannot see the whole command." }, hasPrecedingCd: seenCd });
   const denied = units.find((u) => u.check.state === "deny");
   const askUnits = units.filter((u) => u.check.state === "ask");
   const overall: GateCheck = denied

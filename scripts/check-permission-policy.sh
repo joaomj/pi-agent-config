@@ -72,7 +72,36 @@ start "${mig}"
 jq -e '.permission.bash["my-router *"] == "deny"' "${mig}/extensions/permission-gate/local.json" > /dev/null || fail "the former add-on's local rule was not adopted"
 [[ "$(jq -c '.permission.bash["git commit*"] // "absent"' "${mig}/extensions/permission-gate/local.json")" == '"absent"' ]] || fail "migration kept the commit-asking rule"
 
+# The gate judges what a shell or interpreter would actually run, not just
+# the outer command name: a `-c` payload is judged on its own, a quoted
+# `<<EOF` starts no here-doc (so the next line is a real command), an
+# unterminated here-doc fails closed, and a bare relative credential path
+# is judged like the absolute path it names. Cases that need several
+# lines cannot live in permission-probes.tsv.
+cat > "${work}/gate-probe.ts" <<EOF
+import gate from "${repo_root}/extensions/permission-gate.ts";
+gate({ on() {} } as never);
+const service = (globalThis as any)[Symbol.for("@joaomj/pi-agent-config:permission-gate")];
+const cases: [string, string][] = [
+  ["deny", 'echo "cat <<EOF"\ngh auth token'],
+  ["deny", "echo 'x <<EOF'\nprintenv"],
+  ["allow", "cat <<EOF\nhi there\nEOF"],
+  ["ask", "cat <<EOF\nhi there"],
+  ["deny", 'bash -c "gh auth token"'],
+  ["deny", "cat <(gh auth token)"],
+  ["deny", "cat .aws/credentials"],
+  ["ask", "cat .ssh/config"],
+];
+let bad = 0;
+for (const [expected, command] of cases) {
+  const got = service.checkPermission("bash", command).state;
+  if (got !== expected) { bad++; console.error(\`gate probe: expected \${expected}, got \${got}: \${JSON.stringify(command)}\`); }
+}
+process.exit(bad ? 1 : 0);
+EOF
+PI_CODING_AGENT_DIR="${work}/gate" "${jiti}" "${work}/gate-probe.ts" || fail "the gate misjudged a shell-payload, here-doc, or relative-path probe"
+
 if ((failures > 0)); then
   exit 1
 fi
-echo "OK: new account, second start, hand-made policy, later edit, and former add-on migration"
+echo "OK: new account, second start, hand-made policy, later edit, former add-on migration, and gate shell-payload probes"
