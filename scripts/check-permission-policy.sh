@@ -91,6 +91,13 @@ const cases: [string, string][] = [
   ["deny", "cat <(gh auth token)"],
   ["deny", "cat .aws/credentials"],
   ["ask", "cat .ssh/config"],
+  ["deny", "{ cat; } < ~/.aws/credentials"],
+  ["deny", "( cat ) < .aws/credentials"],
+  ["deny", 'for f in ~/.aws/credentials; do cat "\$f"; done'],
+  ["deny", "{ echo data; } > .env"],
+  ["deny", "{ echo hi; } > /dev/tcp/169.254.169.254/80"],
+  ["ask", "case ~/.ssh/config in *) echo ok ;; esac"],
+  ["ask", "[[ -f ~/.ssh/config ]] && echo ok"],
 ];
 let bad = 0;
 for (const [expected, command] of cases) {
@@ -164,6 +171,10 @@ await expect("ssh gravyty@minipc-linux 'echo hi' 2>&1", true);
 await expect("ssh tjsp@minipc-linux 'echo hi' 2>&1", false);
 await expect("hostname", true);
 await expect("hostname", false);
+await expect("git", true);
+await expect("git", false);
+await expect("git push origin main", true);
+await expect("git-extra", true);
 await expect("for a in x y; do wget \$a; done", true);
 await expect("for b in p q; do wget \$b; done 2>&1", false);
 await expect("some-new-command-xyz arg", true);

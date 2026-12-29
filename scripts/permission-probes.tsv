@@ -99,3 +99,10 @@ ask	sed '1 e git push' f.txt
 ask	sed -e '1 e git push' f.txt
 ask	sed '$ e id' f.txt
 ask	awk 'BEGIN{c="git push"; print "x" | c}'
+deny	{ cat; } < ~/.aws/credentials
+deny	( cat ) < .aws/credentials
+deny	for f in ~/.aws/credentials; do cat "$f"; done
+deny	{ echo data; } > .env
+deny	{ echo hi; } > /dev/tcp/169.254.169.254/80
+ask	case ~/.ssh/config in *) echo ok ;; esac
+ask	[[ -f ~/.ssh/config ]] && echo ok

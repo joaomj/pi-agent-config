@@ -512,14 +512,17 @@ interface BashUnit {
 /**
  * Every `Command` node of the `unbash` parse, sliced from the source by
  * position, in the order the walk meets them (source order for chains,
- * outer before the commands nested in its words). Returns undefined when
- * the parser rejects the command or finds nothing, and the caller falls
- * back to the hand splitter. The parser leaves word expansions opaque
+ * outer before the commands nested in its words), plus the words and
+ * redirect targets that live outside `Command` nodes (loop word lists,
+ * `case` operands/patterns, `[[ ... ]]` operands, and redirects on
+ * compound statements such as `{ ...; } < file`). Returns undefined when
+ * the parser rejects the command or finds no `Command` node, and the caller
+ * falls back to the hand splitter. The parser leaves word expansions opaque
  * (a word is text with a position), so commands inside `$(...)`,
  * `<(...)` and here-doc bodies never appear as nodes; the caller adds
  * those from the substitution scanner.
  */
-function astCommandUnits(command: string): string[] | undefined {
+function astCommandUnits(command: string): { units: string[]; extraWords: string[] } | undefined {
   let ast: unknown;
   try {
     ast = parseShell(command);
@@ -529,18 +532,55 @@ function astCommandUnits(command: string): string[] | undefined {
   if (!ast || typeof ast !== "object") return undefined;
   if (Array.isArray((ast as { errors?: unknown }).errors) && (ast as { errors: unknown[] }).errors.length > 0) return undefined;
   const out: string[] = [];
+  const extraWords: string[] = [];
   const seenRanges = new Set<string>();
+  const seenWords = new Set<string>();
   const seenObjects = new Set<object>();
+  const addWord = (w: unknown) => {
+    if (!w || typeof w !== "object") return;
+    const text = (w as { text?: unknown }).text;
+    if (typeof text === "string" && text && !seenWords.has(text)) {
+      seenWords.add(text);
+      extraWords.push(text);
+    }
+  };
   const walk = (node: unknown): void => {
     if (!node || typeof node !== "object" || seenObjects.has(node)) return;
     seenObjects.add(node);
-    const rec = node as { type?: string; pos?: number; end?: number };
+    const rec = node as {
+      type?: string; pos?: number; end?: number;
+      wordlist?: unknown; word?: unknown; pattern?: unknown;
+      operand?: unknown; left?: unknown; right?: unknown; redirects?: unknown;
+    };
     if (rec.type === "Command" && typeof rec.pos === "number" && typeof rec.end === "number" && rec.end > rec.pos) {
       const key = `${rec.pos}:${rec.end}`;
       if (!seenRanges.has(key)) {
         seenRanges.add(key);
         const slice = command.slice(rec.pos, rec.end).trim();
         if (slice) out.push(slice);
+      }
+    } else if (rec.type && rec.type !== "Command") {
+      // Words outside `Command` slices never reach the per-unit checks below.
+      if (rec.type === "For" || rec.type === "Select") {
+        if (Array.isArray(rec.wordlist)) rec.wordlist.forEach(addWord);
+      } else if (rec.type === "Case") {
+        addWord(rec.word);
+      } else if (rec.type === "CaseItem") {
+        if (Array.isArray(rec.pattern)) rec.pattern.forEach(addWord);
+      } else if (rec.type === "TestUnary") {
+        addWord(rec.operand);
+      } else if (rec.type === "TestBinary") {
+        addWord(rec.left);
+        addWord(rec.right);
+      }
+    }
+    // Redirects on a `Statement` or other non-`Command` node sit outside
+    // every inner `Command` slice; here-doc delimiters (`<< WORD`) are not paths.
+    if (rec.type !== "Command" && Array.isArray(rec.redirects)) {
+      for (const redirect of rec.redirects) {
+        if (!redirect || typeof redirect !== "object") continue;
+        const r = redirect as { operator?: unknown; target?: unknown };
+        if (r.operator !== "<<" && r.operator !== "<<-") addWord(r.target);
       }
     }
     for (const value of Object.values(node)) {
@@ -549,12 +589,13 @@ function astCommandUnits(command: string): string[] | undefined {
     }
   };
   walk(ast);
-  return out.length > 0 ? out : undefined;
+  return out.length > 0 ? { units: out, extraWords } : undefined;
 }
 
 function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overall: GateCheck; askUnits: BashUnit[] } {
   const heredoc = stripHeredocs(command);
-  const astRaws = astCommandUnits(command);
+  const ast = astCommandUnits(command);
+  const astRaws = ast?.units;
   // With a clean parse the AST slices are the units (chains, pipelines
   // and control-flow bodies included); substitutions are not AST nodes,
   // so the scanner adds the commands hidden inside them (and inside
@@ -616,6 +657,25 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
     }
     units.push(unit);
   }
+  // Words and redirect targets that live outside `Command` slices are judged
+  // for paths and specific (non-catch-all) bash rules, so a loop word list or
+  // compound redirect cannot smuggle in a credential path or metadata address.
+  // Only non-allow outcomes become units, so plain loop words (`x`, `y`) do
+  // not each become an `ask` unit the session grant must cover.
+  if (ast) {
+    for (const rawWord of ast.extraWords) {
+      const value = tokenize(rawWord).join(" ");
+      if (!value) continue;
+      let check: GateCheck = { state: "allow" };
+      const bashMatch = matchMap(bashMap, [value]);
+      if (bashMatch.matchedPattern !== "*" && bashMatch.state !== "allow") check = bashMatch;
+      for (const pathCheck of pathChecks(policy, value)) {
+        if (pathCheck.state === "deny") { check = { ...pathCheck, reason: pathCheck.reason ?? `Path ${pathCheck.matchedPattern ?? ""} is denied.` }; break; }
+        if (pathCheck.state === "ask" && check.state === "allow") check = pathCheck;
+      }
+      if (check.state !== "allow") units.push({ raw: rawWord, normalized: value, check, hasPrecedingCd: seenCd });
+    }
+  }
   // An unterminated heredoc hides the tail of the command from the gate;
   // fail closed and ask rather than judge only the first line.
   if (heredoc.unterminated)
@@ -640,10 +700,11 @@ function suggestPattern(unit: BashUnit): string {
   if (matched && matched !== "*" && !matched.includes("-*") && glob(matched).test(unit.normalized)) return matched;
   const [head, sub] = tokens;
   if (!head) return "*";
-  // A bare unit (`hostname`, `done`) grants by head alone: `<head> *` could
-  // never match the bare unit itself, and `<head>` alone misses the same
-  // unit carrying a redirect (`done 2>&1`).
-  if (tokens.length === 1) return `${head}*`;
+  // A bare unit (`hostname`, `done`) grants only that exact invocation:
+  // `<head>*` would also allow `git push` after bare `git` or `sudoedit`
+  // after bare `sudo`. Redirected variants carry more tokens and fall
+  // through to `<head> *` below.
+  if (tokens.length === 1) return head;
   // Curated multi-word prefixes define the subcommand before the head
   // alone would (`docker compose up` grants `docker compose *`, not
   // every docker invocation); the trailing `*` form still matches the
