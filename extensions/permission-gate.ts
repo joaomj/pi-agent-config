@@ -36,11 +36,9 @@
  *   One press commits; there is no double-press confirmation. Without a
  *   UI an "ask" is denied with a reason saying so. Session answers are
  *   memory only: nothing is written to the policy files, and everything
- *   is forgotten when the session ends. The `s` patterns open in an
- *   editor first, prefilled with the suggestions, so the grant can be
- *   narrowed or widened before it applies in this session; cancelling
- *   the editor keeps the suggestions. The prompt shows every unit of the
- *   call with its verdict, not only the asking ones.
+ *   is forgotten when the session ends: pressing `s` applies the
+ *   suggested patterns as shown, with no editing step. The prompt shows
+ *   every unit of the call with its verdict, not only the asking ones.
  * - Other extensions can allow asking units without a prompt through
  *   `registerAuthorizer` on the service this extension publishes at
  *   `Symbol.for("@joaomj/pi-agent-config:permission-gate")` (the ticket
@@ -721,27 +719,6 @@ function suggestPattern(unit: BashUnit): string {
 
 type PromptAnswer = { kind: "yes" } | { kind: "session" } | { kind: "deny"; reason?: string };
 
-/**
- * Let the user edit the suggested session grant patterns before the
- * approval applies them (one per line). Cancelling, an empty result, or
- * no editor keeps the suggestions unchanged. The grant lives in memory
- * for this session only; nothing is saved.
- */
-async function editGrantPatterns(ctx: ExtensionContext, patterns: string[]): Promise<string[]> {
-  if (typeof ctx.ui.editor !== "function") return patterns;
-  try {
-    const edited = await ctx.ui.editor(
-      "Patterns to allow for this session (one per line)",
-      patterns.join("\n"),
-    );
-    if (edited === undefined) return patterns;
-    const lines = [...new Set(edited.split("\n").map((l) => l.trim()).filter(Boolean))];
-    return lines.length > 0 ? lines : patterns;
-  } catch {
-    return patterns;
-  }
-}
-
 /** The interactive prompt: one press per choice in the TUI, a select elsewhere. */
 async function promptUser(ctx: ExtensionContext, title: string, displayUnits: BashUnit[], patterns: string[]): Promise<PromptAnswer> {
   const options = [
@@ -819,9 +796,8 @@ export default function (pi: ExtensionAPI) {
   const authorizers = new Map<string, Authorizer>();
   const sessionPatterns = new Set<string>();
   const sessionTools = new Set<string>();
-  // `${surface}:${pattern}` grants from the prompt, patterns as edited by
-  // the user — checked by glob so an edited grant (`/proj/src/*`) covers
-  // the files under it, not only the exact value first asked about.
+  // `${surface}:${pattern}` grants from the prompt, checked by glob so a
+  // grant covers matching values, not only the exact value first asked about.
   const sessionToolPatterns = new Set<string>();
   const sessionCovers = (surface: string, value: string, unit?: BashUnit) =>
     surface === "bash" && unit
@@ -902,7 +878,7 @@ export default function (pi: ExtensionAPI) {
         logReview({ event: "permission_request.waiting", requestId, surface: "bash", toolName: tool, command, matchedPattern: overall.matchedPattern });
         const answer = await promptUser(ctx, answerTitle, units, patterns);
         if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId, answer: "yes" }); return undefined; }
-        if (answer.kind === "session") { const granted = await editGrantPatterns(ctx, patterns); granted.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionPatterns: granted }); return undefined; }
+        if (answer.kind === "session") { patterns.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionPatterns: patterns }); return undefined; }
         logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
         return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this command: ${answer.reason}` : "The user denied this command." };
       };
@@ -942,7 +918,7 @@ export default function (pi: ExtensionAPI) {
       logReview({ event: "permission_request.waiting", requestId, surface, toolName: tool, path: rawPath, target: value, matchedPattern: check.matchedPattern });
       const answer = await promptUser(ctx, `Allow ${tool}${rawPath ? ` (${rawPath})` : ""}?`, [fakeUnit], [value]);
       if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId, answer: "yes" }); return undefined; }
-      if (answer.kind === "session") { const granted = await editGrantPatterns(ctx, [value]); sessionTools.add(`${surface}:${value}`); granted.forEach((p) => sessionToolPatterns.add(`${surface}:${p}`)); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionTools: granted.map((p) => `${surface}:${p}`) }); return undefined; }
+      if (answer.kind === "session") { sessionTools.add(`${surface}:${value}`); sessionToolPatterns.add(`${surface}:${value}`); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionTools: [`${surface}:${value}`] }); return undefined; }
       logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
       return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this tool call: ${answer.reason}` : "The user denied this tool call." };
     };
