@@ -173,17 +173,18 @@ it is local config, not part of this package.
 
 ### Subagents (separate install)
 
-[`pi-subagents`](https://www.npmjs.com/package/pi-subagents) is not bundled
-in this package. Install it separately if you want the
+[`@pi-plugins/subagent`](https://www.npmjs.com/package/@pi-plugins/subagent)
+is not bundled in this package. Install it separately if you want the
 [`/swarm`](../prompts/swarm.md) prompt:
 
 ```bash
-pi install npm:pi-subagents
+pi install npm:@pi-plugins/subagent
 ```
 
-It gives the agent `subagent` tools that spawn child sessions, each with its
-own model override. Installing it only loads the tools. Nothing spawns until
-you ask, and `/swarm` is the only prompt here that asks. The prompt decides
+It gives the agent one `subagent` tool that spawns a fresh headless Pi
+child per call, each with its own model override, and bundles no prompts
+or skills of its own. Installing it only loads the tool. Nothing spawns
+until you ask, and `/swarm` is the only prompt here that asks. The prompt decides
 no model itself: on first use it offers the user's scoped models (the
 `enabledModels` of their Pi installation) as the choices for workers and
 synthesizer, asks the user to pick, and saves the picks in `swarm.json` in

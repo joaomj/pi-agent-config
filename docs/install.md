@@ -15,7 +15,7 @@ pi list
 
 - If the output names `npm:@joaomj/pi-agent-config`, follow
   [Upgrade the installed package](#upgrade-the-installed-package), whatever
-  else is listed alongside it (for example `pi-subagents` or
+  else is listed alongside it (for example `@pi-plugins/subagent` or
   `pi-cached-compaction`); other packages do not change the path.
 - If the output names `pi-agent-config`, or any of `pi-bg-bash`,
   `@ff-labs/pi-fff`, `@ahm3tj4f/pi-undo`, `@joaomj/pi-claude-usage`,
@@ -112,10 +112,10 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
 3. Restart Pi. Running sessions do not load the package.
 
 4. Optional: install subagents for the `/swarm` prompt. This package does
-   not bundle `pi-subagents`, so `/swarm` fails without it:
+   not bundle `@pi-plugins/subagent`, so `/swarm` fails without it:
 
    ```bash
-   pi install npm:pi-subagents
+   pi install npm:@pi-plugins/subagent
    ```
 
    Skip this step if you do not use `/swarm`. See
@@ -167,8 +167,10 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    policy is not the same protection — see
    [Fast compaction](extensions.md#fast-compaction)).
 
-   Do not remove `npm:pi-subagents` if `pi list` shows it. This package
-   does not bundle it, and `/swarm` needs it. This package now ships its own permission gate and no longer bundles
+   Do not remove `npm:@pi-plugins/subagent` if `pi list` shows it. This
+   package does not bundle it, and `/swarm` needs it. (The older
+   `npm:pi-subagents` is no longer used by `/swarm`; remove it if listed.)
+   This package now ships its own permission gate and no longer bundles
    `@gotgenes/pi-permission-system`; a separate entry for the old add-on
    would gate every tool call twice, so remove it as listed above if it is
    listed. Remove `npm:pi-browser-use`:

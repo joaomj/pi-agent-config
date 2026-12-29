@@ -83,14 +83,15 @@ My rules, prompt templates, skills, and extensions for the
   search hits), checks that the opposite answer could have turned up,
   synthesizes their findings in one strong pass, and runs the one
   smallest test that would settle the strongest disagreement. Workers
-  are the general types that can actually fetch the web (`delegate` via
-  `curl`), proven by a one-worker preflight probe before fan-out; a
-  verified per-lens file manifest (failed drafts quarantined, never
-  globbed into synthesis) keeps findings attached to the right lens. It
-  hardcodes no models: on first use it asks which of the user's scoped
-  models should work and synthesize, and saves the choices in a local
-  `swarm.json` (one per machine, easy to edit or delete). It needs
-  [`pi-subagents`](https://www.npmjs.com/package/pi-subagents) installed
+  are plain subagent calls that fetch the web with `curl` from `bash`,
+  proven by a one-worker preflight probe before fan-out; a verified
+  per-lens file manifest (failed drafts quarantined, never globbed into
+  synthesis) keeps findings attached to the right lens. It hardcodes no
+  models: on first use it asks which of the user's scoped models should
+  work and synthesize, and saves the choices in a local `swarm.json`
+  (one per machine, easy to edit or delete). It needs
+  [`@pi-plugins/subagent`](https://www.npmjs.com/package/@pi-plugins/subagent)
+  installed
   separately, as [Extensions in use](docs/extensions.md#subagents-separate-install)
   describes. A swarm runs only when you type `/swarm`.
 
