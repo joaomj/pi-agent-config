@@ -78,7 +78,11 @@ My rules, prompt templates, skills, and extensions for the
   prompt takes a review comment URL, fixes its findings on the PR branch,
   commits and pushes, and posts a comment answering any questions the review
   asked. The [`/swarm`](prompts/swarm.md) prompt fans a hard problem out to
-  parallel workers and synthesizes their findings in one strong pass. It
+  parallel workers seeded with deliberately different vocabularies,
+  communities, and source types (so they do not all return the same top
+  search hits), checks that the opposite answer could have turned up,
+  synthesizes their findings in one strong pass, and runs the smallest
+  test that would settle the strongest disagreements. It
   hardcodes no models: on first use it asks which of the user's scoped
   models should work and synthesize, and saves the choices in a local
   `swarm.json` (one per machine, easy to edit or delete). It needs
