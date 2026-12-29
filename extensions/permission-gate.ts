@@ -11,9 +11,14 @@
  *   early in the shipped bash rules, denies and asks after them, and narrow
  *   allow exceptions last, so e.g. commits are silent while `git add -A`
  *   is denied and `chmod +x` is allowed but other `chmod` asks.
- * - Bash commands are split into units on top-level `&&`, `||`, `;`, `|`
- *   (including `|&`) and background `&` — the `&` of a redirection
- *   (`2>&1`, `&>file`) is not a separator; each unit is judged on its own, after stripping leading
+ * - Bash commands are read with a real shell parser (`unbash`, the same
+ *   approach pi-guard uses): every command the shell would run — in
+ *   chains, pipelines, substitutions, loops and conditionals — is a unit,
+ *   sliced from the source by its position. Mid-word redirections such
+ *   as `2>&1` are the parser's business, not a splitter's. Only when the
+ *   parser rejects the command does the older hand splitter (top-level
+ *   `&&`, `||`, `;`, `|`, `|&`, background `&`; a redirection's `&` is not
+ *   a separator) take over. Each unit is judged on its own, after stripping leading
  *   assignments and wrappers (`env FOO=1`, `time`, `timeout 30`, `nice`)
  *   and `git` global options (`git -C <dir> push` judges as `git push`).
  *   Command substitutions (including process substitutions) are judged
@@ -26,10 +31,16 @@
  *   relative paths against the working directory, so a credential file
  *   named anywhere in a command is denied whatever the command is.
  * - An "ask" prompts once for the whole call: `y` yes once, `s` yes for
- *   the suggested patterns for this session, `n` no, `r` no with a reason
- *   (the reason is returned to the agent so it can change approach).
- *   One press commits; there is no double-press confirmation. Without a
- *   UI an "ask" is denied with a reason saying so.
+ *   the suggested patterns for this session, `p` permanently allow (the
+ *   patterns are saved to `local.json`, which `permission-policy.ts`
+ *   merges over the shipped policy at the next start), `n` no, `r` no
+ *   with a reason (the reason is returned to the agent so it can change
+ *   approach). One press commits; there is no double-press confirmation.
+ *   Without a UI an "ask" is denied with a reason saying so. The `s`/`p`
+ *   patterns open in an editor first, prefilled with the suggestions, so
+ *   the grant can be narrowed or widened before it applies; cancelling
+ *   the editor keeps the suggestions. The prompt shows every unit of the
+ *   call with its verdict, not only the asking ones.
  * - Other extensions can allow asking units without a prompt through
  *   `registerAuthorizer` on the service this extension publishes at
  *   `Symbol.for("@joaomj/pi-agent-config:permission-gate")` (the ticket
@@ -45,13 +56,14 @@
  * done-command check and for `scripts/check-permission-policy.sh`.
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Input, matchesKey } from "@earendil-works/pi-tui";
+import { parse as parseShell } from "unbash";
 
 export const GATE_KEY = Symbol.for("@joaomj/pi-agent-config:permission-gate");
 
@@ -497,15 +509,72 @@ interface BashUnit {
   hasPrecedingCd: boolean;
 }
 
+/**
+ * Every `Command` node of the `unbash` parse, sliced from the source by
+ * position, in the order the walk meets them (source order for chains,
+ * outer before the commands nested in its words). Returns undefined when
+ * the parser rejects the command or finds nothing, and the caller falls
+ * back to the hand splitter. The parser leaves word expansions opaque
+ * (a word is text with a position), so commands inside `$(...)`,
+ * `<(...)` and here-doc bodies never appear as nodes; the caller adds
+ * those from the substitution scanner.
+ */
+function astCommandUnits(command: string): string[] | undefined {
+  let ast: unknown;
+  try {
+    ast = parseShell(command);
+  } catch {
+    return undefined;
+  }
+  if (!ast || typeof ast !== "object") return undefined;
+  if (Array.isArray((ast as { errors?: unknown }).errors) && (ast as { errors: unknown[] }).errors.length > 0) return undefined;
+  const out: string[] = [];
+  const seenRanges = new Set<string>();
+  const seenObjects = new Set<object>();
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object" || seenObjects.has(node)) return;
+    seenObjects.add(node);
+    const rec = node as { type?: string; pos?: number; end?: number };
+    if (rec.type === "Command" && typeof rec.pos === "number" && typeof rec.end === "number" && rec.end > rec.pos) {
+      const key = `${rec.pos}:${rec.end}`;
+      if (!seenRanges.has(key)) {
+        seenRanges.add(key);
+        const slice = command.slice(rec.pos, rec.end).trim();
+        if (slice) out.push(slice);
+      }
+    }
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(walk);
+      else if (value && typeof value === "object") walk(value);
+    }
+  };
+  walk(ast);
+  return out.length > 0 ? out : undefined;
+}
+
 function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overall: GateCheck; askUnits: BashUnit[] } {
   const heredoc = stripHeredocs(command);
-  const raws = [...splitTopLevel(heredoc.text), ...substitutionUnits(command)];
+  const astRaws = astCommandUnits(command);
+  // With a clean parse the AST slices are the units (chains, pipelines
+  // and control-flow bodies included); substitutions are not AST nodes,
+  // so the scanner adds the commands hidden inside them (and inside
+  // here-doc bodies). Without a clean parse, the hand splitter judges.
+  const raws = astRaws
+    ? [...astRaws, ...substitutionUnits(command)]
+    : [...splitTopLevel(heredoc.text), ...substitutionUnits(command)];
   const bashMap = asMap(policy.permission?.bash);
   let seenCd = false;
   const units: BashUnit[] = [];
-  for (const raw of raws) {
+  const seenNormalized = new Set<string>();
+  for (let rawIndex = 0; rawIndex < raws.length; rawIndex++) {
+    const raw = raws[rawIndex];
     const normalized = normalizeUnit(raw);
     if (!normalized) continue;
+    // Scanner-found substitutions are appended after the AST units; only
+    // those supplements dedupe, so a command legitimately repeated in
+    // the source (`make; cd x; make`) is still judged at each place.
+    if (astRaws && rawIndex >= astRaws.length && seenNormalized.has(normalized)) continue;
+    seenNormalized.add(normalized);
     const isCd = normalized === "cd" || normalized.startsWith("cd ");
     const unit: BashUnit = {
       raw: raw.trim(),
@@ -575,23 +644,78 @@ function suggestPattern(unit: BashUnit): string {
   // never match the bare unit itself, and `<head>` alone misses the same
   // unit carrying a redirect (`done 2>&1`).
   if (tokens.length === 1) return `${head}*`;
+  // Curated multi-word prefixes define the subcommand before the head
+  // alone would (`docker compose up` grants `docker compose *`, not
+  // every docker invocation); the trailing `*` form still matches the
+  // bare prefix itself.
+  for (const prefix of ["docker compose", "npm run", "git remote", "aws s3", "gcloud compute", "conda run"]) {
+    if (unit.normalized === prefix) return `${prefix}*`;
+    if (unit.normalized.startsWith(`${prefix} `)) return `${prefix} *`;
+  }
   const twoWord = new Set(["git", "gh", "npm", "yarn", "pnpm", "cargo", "docker", "kubectl", "helm", "apt", "apt-get", "uv", "pip", "pip3", "brew", "make", "terraform", "gcloud", "az", "aws"]);
   if (twoWord.has(head) && sub && !sub.startsWith("-")) return `${head} ${sub}*`;
   if (head.includes(".")) return `*${head}*`;
   return `${head} *`;
 }
 
-type PromptAnswer = { kind: "yes" } | { kind: "session" } | { kind: "deny"; reason?: string };
+type PromptAnswer = { kind: "yes" } | { kind: "session" } | { kind: "permanent" } | { kind: "deny"; reason?: string };
+
+/**
+ * Let the user edit the suggested grant patterns before a session or
+ * permanent approval applies them (one per line). Cancelling, an empty
+ * result, or no editor keeps the suggestions unchanged.
+ */
+async function editGrantPatterns(ctx: ExtensionContext, kind: "session" | "permanent", patterns: string[]): Promise<string[]> {
+  if (typeof ctx.ui.editor !== "function") return patterns;
+  try {
+    const edited = await ctx.ui.editor(
+      kind === "session" ? "Patterns to allow for this session (one per line)" : "Patterns to allow permanently (one per line)",
+      patterns.join("\n"),
+    );
+    if (edited === undefined) return patterns;
+    const lines = [...new Set(edited.split("\n").map((l) => l.trim()).filter(Boolean))];
+    return lines.length > 0 ? lines : patterns;
+  } catch {
+    return patterns;
+  }
+}
+
+/**
+ * Save grant patterns as allow rules in the account's `local.json` — the
+ * override file `permission-policy.ts` merges over the shipped policy at
+ * every start, so a new pattern lands after the shipped catch-alls and
+ * wins. Returns false when the file cannot be written; the caller still
+ * grants for this session either way.
+ */
+function savePermanentRules(surface: string, patterns: string[]): boolean {
+  try {
+    const localPath = join(AGENT_DIR, "extensions", "permission-gate", "local.json");
+    const local: Policy = readPolicyFile(localPath) ?? {};
+    const permission: Record<string, Rule | Rules> = { ...(local.permission ?? {}) };
+    const map: Rules = { ...(asMap(permission[surface]) ?? {}) };
+    for (const pattern of patterns) map[pattern] = "allow";
+    permission[surface] = map;
+    local.permission = permission;
+    mkdirSync(dirname(localPath), { recursive: true });
+    writeFileSync(localPath, `${JSON.stringify(local, null, 2)}\n`);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** The interactive prompt: one press per choice in the TUI, a select elsewhere. */
-async function promptUser(ctx: ExtensionContext, title: string, askUnits: BashUnit[], patterns: string[]): Promise<PromptAnswer> {
+async function promptUser(ctx: ExtensionContext, title: string, displayUnits: BashUnit[], patterns: string[]): Promise<PromptAnswer> {
   const options = [
     { value: "yes" as const, key: "y", label: "Yes, once" },
     { value: "session" as const, key: "s", label: `Yes, for this session: ${patterns.join(", ")}` },
+    { value: "permanent" as const, key: "p", label: `Permanently allow: ${patterns.join(", ")}` },
     { value: "deny" as const, key: "n", label: "No" },
     { value: "reason" as const, key: "r", label: "No, provide reason" },
   ];
-  const detail = askUnits.map((u) => `$ ${u.normalized}`).join("\n");
+  // Every unit with its verdict, so the chain reads as it runs: an asking
+  // unit is the one to judge, allowed ones show why they are not asked about.
+  const detail = displayUnits.map((u) => `${u.check.state === "ask" ? "?" : "+"} $ ${u.normalized.slice(0, 220)}`).join("\n");
   const finishReason = async (): Promise<PromptAnswer> =>
     ({ kind: "deny", reason: (await ctx.ui.input("Reason for denying", "Tell the agent why"))?.trim() || undefined });
 
@@ -614,7 +738,7 @@ async function promptUser(ctx: ExtensionContext, title: string, askUnits: BashUn
           const marker = i === selected ? "▶" : " ";
           lines.push(`${marker} (${option.key}) ${option.label}`);
         });
-        lines.push(theme.fg("dim", "y/s/n/r, arrows to move, Enter to choose — one press commits"));
+        lines.push(theme.fg("dim", "y/s/p/n/r, arrows to move, Enter to choose — one press commits"));
         return lines;
       },
       invalidate() { reasonInput?.invalidate(); },
@@ -651,6 +775,18 @@ export default function (pi: ExtensionAPI) {
   const authorizers = new Map<string, Authorizer>();
   const sessionPatterns = new Set<string>();
   const sessionTools = new Set<string>();
+  // `${surface}:${pattern}` grants from the prompt, patterns as edited by
+  // the user — checked by glob so an edited grant (`/proj/src/*`) covers
+  // the files under it, not only the exact value first asked about.
+  const sessionToolPatterns = new Set<string>();
+  const sessionCovers = (surface: string, value: string, unit?: BashUnit) =>
+    surface === "bash" && unit
+      ? [...sessionPatterns].some((pattern) => glob(pattern).test(unit.normalized))
+      : sessionTools.has(`${surface}:${value}`)
+        || [...sessionToolPatterns].some((entry) => {
+          const sep = entry.indexOf(":");
+          return entry.slice(0, sep) === surface && glob(entry.slice(sep + 1)).test(value);
+        });
   const reviewLog = join(AGENT_DIR, "extensions", "permission-gate", "logs", "pi-permission-gate-review.jsonl");
   const logReview = (row: Record<string, unknown>) => {
     try {
@@ -661,9 +797,20 @@ export default function (pi: ExtensionAPI) {
 
   const service: GateService = {
     checkPermission(surface, value) {
-      if (surface === "bash" || surface === "powershell") return bashUnits(policy, value).overall;
+      // Session grants are rules like any other: a check that would ask
+      // is allowed when every asking unit is covered. A config deny
+      // still wins — it is decided in bashUnits before grants are
+      // consulted, and a deny overall is returned as-is.
+      if (surface === "bash" || surface === "powershell") {
+        const { overall, askUnits } = bashUnits(policy, value);
+        if (overall.state === "ask" && askUnits.every((u) => sessionCovers("bash", u.normalized, u)))
+          return { state: "allow", matchedPattern: overall.matchedPattern };
+        return overall;
+      }
       if (surface === "path") return checkPath(policy, value);
-      return matchSurface(policy, surface, value);
+      const check = matchSurface(policy, surface, value);
+      if (check.state === "ask" && sessionCovers(surface, value)) return { ...check, state: "allow" };
+      return check;
     },
     registerAuthorizer(name, fn) {
       authorizers.set(name, fn);
@@ -672,10 +819,6 @@ export default function (pi: ExtensionAPI) {
   };
   (globalThis as Record<symbol, unknown>)[GATE_KEY] = service;
 
-  const sessionCovers = (surface: string, value: string, unit?: BashUnit) =>
-    surface === "bash" && unit
-      ? [...sessionPatterns].some((pattern) => glob(pattern).test(unit.normalized))
-      : sessionTools.has(`${surface}:${value}`);
 
   pi.on("tool_call", async (event, ctx) => {
     const tool = event.toolName;
@@ -690,7 +833,7 @@ export default function (pi: ExtensionAPI) {
     if (tool === "bash" || tool === "powershell") {
       const command = typeof input.command === "string" ? input.command : "";
       if (!command) return { block: true, reason: "permission-gate: bash call without a command." };
-      const { overall, askUnits } = bashUnits(policy, command);
+      const { overall, askUnits, units } = bashUnits(policy, command);
       if (overall.state === "allow") return;
       if (overall.state === "deny") return { block: true, reason: overall.reason ?? "Denied by the permission policy." };
       const patterns = askUnits.map(suggestPattern);
@@ -713,9 +856,10 @@ export default function (pi: ExtensionAPI) {
         if (byAuthorizer.every(Boolean)) return undefined;
         const requestId = randomUUID();
         logReview({ event: "permission_request.waiting", requestId, surface: "bash", toolName: tool, command, matchedPattern: overall.matchedPattern });
-        const answer = await promptUser(ctx, answerTitle, askUnits, patterns);
+        const answer = await promptUser(ctx, answerTitle, units, patterns);
         if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId, answer: "yes" }); return undefined; }
-        if (answer.kind === "session") { patterns.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionPatterns: patterns }); return undefined; }
+        if (answer.kind === "session") { const granted = await editGrantPatterns(ctx, "session", patterns); granted.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionPatterns: granted }); return undefined; }
+        if (answer.kind === "permanent") { const granted = await editGrantPatterns(ctx, "permanent", patterns); const saved = savePermanentRules("bash", granted); granted.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId, answer: "permanent", permanentPatterns: granted, saved }); return undefined; }
         logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
         return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this command: ${answer.reason}` : "The user denied this command." };
       };
@@ -749,13 +893,14 @@ export default function (pi: ExtensionAPI) {
     if (check.state === "deny") return { block: true, reason: check.reason ?? `Denied by the permission policy (rule ${check.matchedPattern ?? "*"}).` };
 
     pending = async () => {
-      if (sessionTools.has(`${surface}:${value}`)) return undefined;
+      if (sessionCovers(surface, value)) return undefined;
       const fakeUnit: BashUnit = { raw: value, normalized: value, check, hasPrecedingCd: false };
       const requestId = randomUUID();
       logReview({ event: "permission_request.waiting", requestId, surface, toolName: tool, path: rawPath, target: value, matchedPattern: check.matchedPattern });
       const answer = await promptUser(ctx, `Allow ${tool}${rawPath ? ` (${rawPath})` : ""}?`, [fakeUnit], [value]);
       if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId, answer: "yes" }); return undefined; }
-      if (answer.kind === "session") { sessionTools.add(`${surface}:${value}`); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionTools: [`${surface}:${value}`] }); return undefined; }
+      if (answer.kind === "session") { const granted = await editGrantPatterns(ctx, "session", [value]); sessionTools.add(`${surface}:${value}`); granted.forEach((p) => sessionToolPatterns.add(`${surface}:${p}`)); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionTools: granted.map((p) => `${surface}:${p}`) }); return undefined; }
+      if (answer.kind === "permanent") { const granted = await editGrantPatterns(ctx, "permanent", [value]); const saved = savePermanentRules(surface, granted); sessionTools.add(`${surface}:${value}`); granted.forEach((p) => sessionToolPatterns.add(`${surface}:${p}`)); logReview({ event: "permission_request.approved", requestId, answer: "permanent", permanentPatterns: granted.map((p) => `${surface}:${p}`), saved }); return undefined; }
       logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
       return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this tool call: ${answer.reason}` : "The user denied this tool call." };
     };
