@@ -81,8 +81,12 @@ My rules, prompt templates, skills, and extensions for the
   parallel workers seeded with deliberately different vocabularies,
   communities, and source types (so they do not all return the same top
   search hits), checks that the opposite answer could have turned up,
-  synthesizes their findings in one strong pass, and runs the smallest
-  test that would settle the strongest disagreements. It
+  synthesizes their findings in one strong pass, and runs the one
+  smallest test that would settle the strongest disagreement. Workers
+  are the general types that can actually fetch the web (`delegate` via
+  `curl`), proven by a one-worker preflight probe before fan-out; a
+  verified per-lens file manifest (failed drafts quarantined, never
+  globbed into synthesis) keeps findings attached to the right lens. It
   hardcodes no models: on first use it asks which of the user's scoped
   models should work and synthesize, and saves the choices in a local
   `swarm.json` (one per machine, easy to edit or delete). It needs
