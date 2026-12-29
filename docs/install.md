@@ -65,13 +65,14 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    is shipped any more, and the last one is not even loaded. (The permission
    policy is not the same protection as `plan-file-guard.ts` — see
    [Fast compaction](extensions.md#fast-compaction).) Also remove
-   `npm:@pi-plugins/subagent` if `pi list` shows it as a separate entry,
-   under either User packages or Project packages: this package bundles
-   it, and `pi update --extensions` will not remove the separate copy, so
-   both would register the `subagent` tool and Pi would not start. The
-   plain form removes the user entry; for a project entry also run
-   `pi remove -l npm:@pi-plugins/subagent`, then check `pi list` shows
-   none left before updating.
+   `npm:@pi-plugins/subagent`, `npm:pi-lean-sub`, or `npm:pi-subagents` if
+   `pi list` shows any of them as a separate entry, under either User
+   packages or Project packages: this package bundles `pi-lean-sub`, and
+   `pi update --extensions` will not remove a separate copy, so two
+   registrations of the `subagent` tool would stop Pi from starting. The
+   plain form removes the user entry; for a project entry also run the
+   matching `pi remove -l <source>`, then check `pi list` shows none
+   left before updating.
 
 2. Update, then restart Pi:
 
@@ -165,13 +166,13 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    policy is not the same protection — see
    [Fast compaction](extensions.md#fast-compaction)).
 
-   Remove `npm:@pi-plugins/subagent` if `pi list` shows it as a separate
+   Remove `npm:@pi-plugins/subagent`, `npm:pi-lean-sub`, or
+   `npm:pi-subagents` if `pi list` shows any of them as a separate
    entry, under either User packages or Project packages: this package
-   bundles it now, and two copies register the same `subagent` tool. The
-   plain `pi remove` form removes the user entry; for a project entry use
-   `pi remove -l npm:@pi-plugins/subagent` instead, and check `pi list`
-   shows none left. (The older `npm:pi-subagents` is no longer used by
-   `/swarm`; remove it if listed.)
+   bundles `pi-lean-sub` now, and two registrations of the `subagent`
+   tool stop Pi from starting. The plain `pi remove` form removes the
+   user entry; for a project entry use `pi remove -l <source>` instead,
+   and check `pi list` shows none left.
    This package now ships its own permission gate and no longer bundles
    `@gotgenes/pi-permission-system`; a separate entry for the old add-on
    would gate every tool call twice, so remove it as listed above if it is

@@ -183,19 +183,35 @@ it is local config, not part of this package.
 
 ### Subagents
 
-[`@pi-plugins/subagent`](https://www.npmjs.com/package/@pi-plugins/subagent)
-0.5.2 is bundled in this package and provides the `subagent` tool the
-[`/swarm`](../prompts/swarm.md) prompt uses. Do not install it separately:
-two copies register the same tool and Pi then does not start. It gives the agent one `subagent` tool that spawns a fresh headless Pi
-child per call, each with its own model override, and bundles no prompts
-or skills of its own. Installing it only loads the tool. Nothing spawns
-until you ask, and `/swarm` is the only prompt here that asks. The prompt decides
-no model itself: on first use it offers the user's scoped models (the
-`enabledModels` of their Pi installation) as the choices for workers and
-synthesizer, asks the user to pick, and saves the picks in `swarm.json` in
-the agent dir. Each machine keeps its own file, outside this package, so
-different model sets per computer need no package change — edit or delete
-the file to change the picks.
+[`pi-lean-sub`](https://www.npmjs.com/package/pi-lean-sub) 1.0.3 is
+bundled in this package and provides the `subagent` and
+`subagent_manage` tools the [`/swarm`](../prompts/swarm.md) prompt uses.
+Do not install it — or any other package registering a `subagent` tool
+(for example `@pi-plugins/subagent` or `pi-subagents`) — separately:
+two copies register the same tool and Pi then does not start. Runs are
+async by default: a launch returns at once, the session stays free,
+and a completion wake starts a later turn with the result. Children
+are fresh in-process sessions with no conversation history and no
+`subagent` tool of their own. Installing it only loads the tools.
+Nothing spawns until you ask, and `/swarm` is the only prompt here
+that asks.
+
+The prompt decides no model itself: on first use it offers the user's
+scoped models (the `enabledModels` of their Pi installation) as the
+choices for workers and synthesizer, asks the user to pick, and saves
+the picks in `swarm.json` in the agent dir. Each machine keeps its own
+file, outside this package, so different model sets per computer need
+no package change — edit or delete the file to change the picks.
+
+`/swarm` also bootstraps two custom agents (`swarm-worker` and
+`swarm-synthesizer`) in the agent dir on first use. Their `tools` lists
+name the `fffind` extension tool, which is what makes lean-sub load
+extensions — including this package's permission gate — inside child
+sessions; its built-in agents run without extensions. At most 4
+children run at once by default (`PI_LEAN_SUBAGENTS_MAX_CONCURRENCY`
+raises it); further swarm workers queue inside the extension and the
+group completion wake still arrives once, when all have finished.
+
 
 ## Evaluated and not installed
 

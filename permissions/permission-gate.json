@@ -54,6 +54,9 @@
     "external_directory": "allow",
     "write": "allow",
     "edit": "allow",
+    "subagent": "allow",
+    "subagent_manage": "allow",
+    "contact_supervisor": "allow",
     "bash": {
       "*": "ask",
       "git status*": "allow",

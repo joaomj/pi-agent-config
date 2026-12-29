@@ -37,9 +37,50 @@ launching anything:
   hardcoded model, and never silently inherit this session's model for
   the workers.
 
-Set the model on every launch (`model` parameter of the `subagent`
-call): omitting it makes the child inherit this session's model and
-thinking level, which is never what a worker or the synthesizer wants.
+Set the model on every launch (`model` on the task): omitting it makes
+the child inherit the agent definition's model or this session's model
+and thinking level, which is never what a worker or the synthesizer
+wants.
+
+**Swarm agents: bootstrap once per machine.** Workers are `pi-lean-sub`
+agents. Its built-in agents run without extensions — no permission gate
+and no file-search tools inside the child — so a swarm must use custom
+agents whose `tools` list names an extension tool (`fffind`): that is
+what switches extension loading on in children. Before launching
+anything, check `<agent dir>/agents/swarm-worker.md` and
+`<agent dir>/agents/swarm-synthesizer.md`. If either is missing, write
+it with exactly this content (never overwrite an existing file — the
+user's edits win; if an existing file's `tools` line lacks `fffind`,
+say so in your report, because its children will run without the gate
+and search tools):
+
+`swarm-worker.md`:
+
+```
+---
+name: swarm-worker
+description: Swarm worker - one lens of a parallel investigation; writes one findings file
+tools: read,bash,edit,write,fffind,ffgrep
+---
+You are one lens of a swarm. Follow the task brief exactly. Read-only
+except the one findings file the brief names. Cite every claim. If a
+decision blocks you, note the blocker in your findings and finish;
+only use contact_supervisor when no useful work remains without it.
+```
+
+`swarm-synthesizer.md`:
+
+```
+---
+name: swarm-synthesizer
+description: Swarm synthesizer - reads verified worker findings and returns one verdict
+tools: read,fffind,ffgrep
+---
+You are the swarm synthesizer. Read only the files the brief lists.
+Preserve disagreements, rank by evidence quality, drop nothing
+silently. Return verdict first, then evidence, strongest unknowns,
+and the tests that would settle them.
+```
 
 ## 1. Split into disjoint lenses
 
@@ -66,43 +107,50 @@ discoveries nobody could have put in the brief.
 If the problem turns out to be small or well-defined, say so and answer
 directly instead of launching a swarm.
 
-## 2. Launch the workers in parallel
+## 2. Launch the workers in parallel (async)
 
-Workers are plain `subagent` calls (`@pi-plugins/subagent`): one call
-per worker, each a fresh headless Pi child with no conversation history
-and no `subagent` tool of its own. There are no worker types and nothing
-to discover — the lens and its tool rules go in the brief. Set per lens:
+Workers are `pi-lean-sub` subagents: fresh Pi children with no
+conversation history and no `subagent` tool of their own. Launches are
+async by default — the call returns at once, the session stays free to
+talk to the user, and a completion wake starts a later turn. Never set
+`async: false` for a swarm launch, and never poll `subagent_manage
+status` in a loop (one status/logs check per run is fine when a wake
+report is unclear or the user asks).
+
+Set per lens, in the brief:
 
 - Web/literature lenses fetch with `bash` + `curl`/`wget`/python
   `urllib` against pages and public APIs.
-- Codebase/local lenses inspect with `read` and the file-search tools
-  in their toolset.
+- Codebase/local lenses inspect with `read` and the file-search tools.
 - Local audit/feasibility lenses read and search locally only.
 
-Children inherit this session's active tools, so read-only is an
-instruction in the brief, not a hard limit — say so in the brief and
-verify after fan-out (below) instead of assuming it. Never tell a worker
-to use `web_search`, `fetch_content`, `get_search_content`,
-`source_check`, codemode, or Exa/MCP search tools: swarm web access is
-`bash` + `curl`/`wget`/python `urllib` only, whatever else the child can
-see.
+Read-only is enforced only by the brief plus each child's permission
+gate (children load extensions because the swarm agents list `fffind`)
+— say so in the brief and verify after fan-out (below) instead of
+assuming it. Never tell a worker to use `web_search`,
+`fetch_content`, `get_search_content`, `source_check`, codemode, or
+Exa/MCP search tools: swarm web access is `bash` + `curl`/`wget`/
+python `urllib` only, whatever else the child can see.
 
 **Preflight before fan-out (never skip).** Launch ONE probe worker
-(single `subagent` call, worker model, sequential, not counted in N):
-fetch a known URL with `curl` (e.g. `curl -sI https://example.com`) and
-write a 2-line findings file headed `# probe`. If the probe fails — no
-`bash`, no way to write the file, child never returns — stop and report
-what failed. Never launch N workers with an unproven toolset: a broken
-probe costs a minute; found by the fan-out it costs a full retry round.
+(async, agent `swarm-worker`, worker model, not counted in N): fetch a
+known URL with `curl` (e.g. `curl -sI https://example.com`) and write a
+2-line findings file headed `# probe` at `.swarm/<slug>/probe.md`.
+Tell the user the probe is running and end your turn; the completion
+wake resumes you. If the probe fails — no `bash`, no way to write the
+file, child never returns — stop and report what failed. Never launch
+N workers with an unproven toolset: a broken probe costs a minute;
+found by the fan-out it costs a full retry round.
 
-Launch all workers in parallel in a single turn: one `subagent` call per
-worker (multiple tool calls in one block, or `Promise.allSettled` via
-codemode when available), each with `model: "<worker model>"` and a
-3–5 word `description` label naming its lens. If the harness caps
-parallel calls per turn, run the rest immediately in follow-up batches
-— same lenses, same model. Each call blocks until its child finishes
-and returns the child's final response; an error result is a failed
-worker.
+Launch all workers in ONE async call: `subagent` with a `tasks` array,
+one entry per worker (`agent: "swarm-worker"`, `model: "<worker
+model>"`, a short `label` naming its lens, `task` = the brief below).
+Leave `async` unset (default true). At most 4 run at once by default
+(rest queue inside the extension; the group wake still arrives once,
+when every task has finished) — that is expected, not a failure. The
+launch result may warn that parallel tasks share a cwd; with disjoint
+findings files per lens that warning is expected — ignore it, but
+never give two workers the same output file.
 
 Give every worker this brief:
 
@@ -132,14 +180,18 @@ Give every worker this brief:
   for the same thing, and trim titles and synonyms when a search is too
   narrow or too broad. Quote or cite every claim (URL, `file:line`, or
   document + section). Label each find **evidence** or **speculation**.
-- Write findings to `.swarm/<slug>/worker-<n>.md` and return only a
-  5-line summary plus that exact path.
+- Write findings to `.swarm/<slug>/worker-<n>.md` — that file, and
+  only that file, may be written outside a scratch location. Return
+  only a 5-line summary plus that exact path.
 - File format: first line exactly `# worker-<n> — <label>`, then findings and
   citations only — no Summary/Contradictions/Sources boilerplate
   sections. Cap at 250 lines (~12 KB): keep the strongest finds with
   their evidence and drop the rest; a long file is a failed file.
 
-Wait for every worker. A failed worker is reported as failed; retry it
+After launching, tell the user the swarm is running (lens count, worker
+model) and end your turn. Do not wait synchronously. When the
+completion wake arrives, a failed worker is reported as failed; check
+it once with `subagent_manage` (`status`/`logs`), then retry that lens
 once, no more — a retry replaces its manifest entry, it never joins it.
 After fan-out, check `git status`: any change outside `.swarm/` means a
 worker ignored its read-only brief — quarantine that worker's draft,
@@ -163,12 +215,11 @@ check what the worker actually read (originals, not search summaries)
 and, if thin, give it one deeper pass with the original sources before
 synthesis.
 
-## 3. Synthesize
+## 3. Synthesize (async)
 
-Launch ONE `subagent` call with `model: "<synthesizer model>"` and a
-short description label, fresh context, briefed as read-only (read the
-listed files, write nothing, no web) with the user's original problem
-verbatim and to:
+Launch ONE async `subagent` call (`agent: "swarm-synthesizer"`,
+`model: "<synthesizer model>"`, short `label`), briefed with the
+user's original problem verbatim and to:
 
 - Read exactly the manifest files the caller lists (one verified file
   per lens, under `.swarm/<slug>/`) alongside the original request.
@@ -183,6 +234,10 @@ verbatim and to:
   discarded and why.
 - End with: the verdict in 3 sentences, the strongest open unknowns, and
   the 1–3 experiments or prototypes that would settle them.
+
+Tell the user synthesis is running and end your turn. On its completion
+wake, save the synthesizer's returned text verbatim to
+`.swarm/<slug>/SYNTHESIS.md` before continuing.
 
 ## 4. Test what would settle it
 
