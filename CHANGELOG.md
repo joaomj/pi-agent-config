@@ -2,6 +2,23 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.19.0] - 2026-12-29
+
+### Added
+
+- feat: replace the permission add-on with the package's own gate
+
+### Fixed
+
+- fix: parse option clusters, scan arithmetic interiors, quote-aware executor checks
+- fix: close shell-option, awk and sed executor, and nesting bypasses
+- fix: judge shell payloads, quoted here-doc markers, and relative credential paths
+
+### Changed
+
+- swarm: drop broken researcher, preflight probe, verified manifest
+- swarm: seed workers diversely, check opposite answers, test to settle
+
 ## [v0.18.1] - 2026-12-28
 
 ### Fixed
