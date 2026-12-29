@@ -1,7 +1,7 @@
 /**
  * Keeps the permission policy current with the package on every account.
  *
- * `pi-permission-system` reads only `config.json` in its directory, so this
+ * The permission gate reads only `config.json` in its directory, so this
  * extension writes that file at startup: the policy this package ships, with
  * the account's own rules from `local.json` merged over it. An account rule
  * replaces the shipped rule of the same pattern in place, and a new pattern is
@@ -26,11 +26,13 @@ import { fileURLToPath } from "node:url";
 type Policy = Record<string, unknown> & { permission?: Record<string, unknown> };
 
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-const POLICY_DIR = join(AGENT_DIR, "extensions", "pi-permission-system");
+const POLICY_DIR = join(AGENT_DIR, "extensions", "permission-gate");
+// The former third-party add-on's directory, adopted once on migration.
+const OLD_POLICY_DIR = join(AGENT_DIR, "extensions", "pi-permission-system");
 const CONFIG = join(POLICY_DIR, "config.json");
 const LOCAL = join(POLICY_DIR, "local.json");
 const STAMP = join(POLICY_DIR, ".config.json.sha256");
-const SHIPPED = join(dirname(dirname(fileURLToPath(import.meta.url))), "permissions", "pi-permission-system.json");
+const SHIPPED = join(dirname(dirname(fileURLToPath(import.meta.url))), "permissions", "permission-gate.json");
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -88,6 +90,20 @@ export default function () {
   const shipped = read(SHIPPED);
   if (!shipped) throw new Error(`pi-agent-config: the shipped policy ${SHIPPED} is missing; reinstall the package.`);
   let local = read(LOCAL) ?? {};
+  // Adopt the former add-on's overrides once. Its shipped rules are replaced
+  // by ours, so only the account's own local.json carries over, minus the
+  // rule that made every commit prompt: commits are allowed by the shipped
+  // policy and must never ask.
+  if (!existsSync(LOCAL)) {
+    const oldLocal = read(join(OLD_POLICY_DIR, "local.json"));
+    if (oldLocal) {
+      local = oldLocal;
+      const bash = local.permission && isMap(local.permission) && isMap(local.permission.bash) ? local.permission.bash : undefined;
+      if (bash?.["git commit*"] === "ask") delete bash["git commit*"];
+      mkdirSync(POLICY_DIR, { recursive: true });
+      writeFileSync(LOCAL, render(local));
+    }
+  }
 
   const current = existsSync(CONFIG) ? readFileSync(CONFIG, "utf8") : undefined;
   const stamp = existsSync(STAMP) ? readFileSync(STAMP, "utf8").trim() : undefined;

@@ -24,7 +24,6 @@
   },
   "dependencies": {
     "@ff-labs/pi-fff": "0.12.1",
-    "@gotgenes/pi-permission-system": "58.1.0",
     "@opencode/browse": "0.5.2"
   },
   "peerDependencies": {
@@ -40,7 +39,7 @@
     "extensions": [
       "extensions/duplicate-guard.ts",
       "extensions/permission-policy.ts",
-      "node_modules/@gotgenes/pi-permission-system/src/index.ts",
+      "extensions/permission-gate.ts",
       "extensions/proton-pass-placeholders.ts",
       "extensions/foreground-limit.ts",
       "extensions/git-no-editor.ts",
@@ -59,8 +58,7 @@
     "typescript": "7.1.2"
   },
   "bundledDependencies": [
-    "@ff-labs/pi-fff",
-    "@gotgenes/pi-permission-system"
+    "@ff-labs/pi-fff"
   ],
   "optionalDependencies": {
     "@ff-labs/fff-bin-android-arm64": "0.12.1",

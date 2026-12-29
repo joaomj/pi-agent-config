@@ -38,12 +38,18 @@ Job logs live under `$XDG_STATE_HOME/pi-detached/`, outside the project.
 
 ### Permission checks
 
-[`@gotgenes/pi-permission-system`](https://www.npmjs.com/package/@gotgenes/pi-permission-system)
-41.0.0 asks or denies before tool calls, MCP calls from `codemode` included.
-It reads its policy from `~/.pi/agent/extensions/pi-permission-system/config.json`.
+This package's own [`permission-gate`](../extensions/permission-gate.ts) asks
+or denies before tool calls, MCP calls from `codemode` included. The default
+is ask: a command or tool no rule matches prompts. A prompt offers four
+choices — yes once (`y`), yes for the suggested patterns for this session
+(`s`), no (`n`), and no with a reason (`r`, returned to the agent) — one
+press each. It reads its policy from
+`~/.pi/agent/extensions/permission-gate/config.json`; on first start it adopts
+any `local.json` left by the former third-party add-on, minus a rule that
+asked before every commit.
 
 This package ships the policy in
-[permissions/pi-permission-system.json](../permissions/pi-permission-system.json),
+[permissions/permission-gate.json](../permissions/permission-gate.json),
 and [`permission-policy`](../extensions/permission-policy.ts) writes
 `config.json` from it at every start, so an update brings the new rules. The
 shipped policy:
@@ -70,7 +76,11 @@ shipped policy:
   `curl ... | sh`.
 
 `scripts/permission-probes.tsv` lists commands with the decision the policy
-must give, and `scripts/check-package.sh` checks each one. A short-option
+must give, and `scripts/check-package.sh` checks each one. Bash commands are
+split into units and normalized before matching (leading assignments and
+wrappers and `git` global options are stripped; command substitutions are
+judged too), so `git -C <dir> push`, `timeout 30 git push`, and
+`echo hi && git push` all ask. A short-option
 cluster of three or more letters, such as `curl -fsSd`, is not matched by the
 write rules.
 

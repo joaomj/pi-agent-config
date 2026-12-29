@@ -48,3 +48,54 @@ ask	curl -sS https://x/a -so ~/.bashrc
 ask	scripts/open-pr.sh main 'fix: x' /tmp/body.md
 allow	head -30 /home/u/pi-agent-config/skills/pstack/ticket/scripts/open-pr.sh
 ask	cd /tmp/w && /home/u/skills/pstack/ticket/scripts/open-pr.sh main t /tmp/b.md
+allow	git -C repo commit -m x
+allow	git --no-pager log --oneline
+ask	git -C repo push origin main
+ask	time timeout 30 git push
+allow	FOO=1 git status
+ask	cd /tmp && rm -rf x
+allow	echo hi && git commit -m x
+ask	echo hi | bash
+ask	python3 somescript.py
+ask	unknowncmd --frobnicate
+deny	cat ~/.ssh/id_rsa
+allow	cat ~/.ssh/id_rsa.pub
+ask	cat ~/.ssh/config
+deny	echo $MY_TOKEN
+deny	bash -c "gh auth token"
+ask	bash -c "git push origin main"
+deny	sh -c printenv
+allow	bash -c "echo hi"
+allow	bash scripts/run.sh
+ask	awk 'BEGIN{system("git push")}'
+allow	awk '{print $1}' f.txt
+ask	find . -name foo -exec git push {} +
+allow	find . -name foo
+ask	sed -e "1e git push" f.txt
+allow	sed -n 1p f.txt
+deny	cat <(gh auth token)
+deny	cat .aws/credentials
+ask	cat .ssh/config
+deny	cat .gnupg/private-keys-v1.d/x
+deny	cat .docker/config.json
+deny	bash -O extglob -c "gh auth token"
+deny	bash --rcfile /dev/null -c "gh auth token"
+deny	bash -c 'git add .' --
+ask	bash -o pipefail -c "git push"
+ask	awk 'BEGIN{print "x" | "git push"}'
+ask	awk 'BEGIN{"id" | getline x; print x}'
+ask	awk -f script.awk f.txt
+ask	sed 's|.*|id|e' f.txt
+ask	sed 's/a/b/eg' f.txt
+ask	sed -f evil.sed f.txt
+deny	cat <(echo $(echo $(gh auth token)))
+allow	echo $((1+2))
+deny	bash -cls "gh auth token"
+ask	bash -cls "git push"
+deny	bash -cl "gh auth token"
+deny	echo $(( $(gh auth token) ))
+ask	echo $(( $(git push) ))
+ask	sed '1 e git push' f.txt
+ask	sed -e '1 e git push' f.txt
+ask	sed '$ e id' f.txt
+ask	awk 'BEGIN{c="git push"; print "x" | c}'
