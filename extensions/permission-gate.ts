@@ -12,7 +12,8 @@
  *   allow exceptions last, so e.g. commits are silent while `git add -A`
  *   is denied and `chmod +x` is allowed but other `chmod` asks.
  * - Bash commands are split into units on top-level `&&`, `||`, `;`, `|`
- *   and `&`; each unit is judged on its own, after stripping leading
+ *   (including `|&`) and background `&` — the `&` of a redirection
+ *   (`2>&1`, `&>file`) is not a separator; each unit is judged on its own, after stripping leading
  *   assignments and wrappers (`env FOO=1`, `time`, `timeout 30`, `nice`)
  *   and `git` global options (`git -C <dir> push` judges as `git push`).
  *   Command substitutions (including process substitutions) are judged
@@ -207,8 +208,12 @@ function splitTopLevel(command: string): string[] {
     if (depth === 0) {
       if (ch === "\n" || ch === ";") { flush(); continue; }
       if (ch === "&" && command[i + 1] === "&") { flush(); i++; continue; }
-      if (ch === "|" && command[i + 1] === "|") { flush(); i++; continue; }
-      if (ch === "&") { flush(); continue; }
+      if (ch === "|" && (command[i + 1] === "|" || command[i + 1] === "&")) { flush(); i++; continue; }
+      // `&` in a redirection (`2>&1`, `>&2`, `&>file`, `&>>file`) is not a
+      // separator: splitting there judged the target fd (`1`) as a command
+      // of its own, which no session pattern could ever cover, so every
+      // later command asked again however the user answered.
+      if (ch === "&" && command[i - 1] !== ">" && command[i - 1] !== "<" && command[i + 1] !== ">") { flush(); continue; }
       if (ch === "|") { flush(); continue; }
     }
     current += ch;
@@ -560,9 +565,16 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
 function suggestPattern(unit: BashUnit): string {
   const tokens = unit.normalized.split(/\s+/).filter(Boolean);
   const matched = unit.check.matchedPattern;
-  if (matched && matched !== "*" && !matched.includes("-*")) return matched;
+  // Only reuse the policy pattern when it also matches the unit as a
+  // command: a path pattern (`~/.ssh/*`) judges a path argument, not the
+  // unit, so a session grant of it could never cover a later command.
+  if (matched && matched !== "*" && !matched.includes("-*") && glob(matched).test(unit.normalized)) return matched;
   const [head, sub] = tokens;
   if (!head) return "*";
+  // A bare unit (`hostname`, `done`) grants by head alone: `<head> *` could
+  // never match the bare unit itself, and `<head>` alone misses the same
+  // unit carrying a redirect (`done 2>&1`).
+  if (tokens.length === 1) return `${head}*`;
   const twoWord = new Set(["git", "gh", "npm", "yarn", "pnpm", "cargo", "docker", "kubectl", "helm", "apt", "apt-get", "uv", "pip", "pip3", "brew", "make", "terraform", "gcloud", "az", "aws"]);
   if (twoWord.has(head) && sub && !sub.startsWith("-")) return `${head} ${sub}*`;
   if (head.includes(".")) return `*${head}*`;
@@ -702,8 +714,8 @@ export default function (pi: ExtensionAPI) {
         const requestId = randomUUID();
         logReview({ event: "permission_request.waiting", requestId, surface: "bash", toolName: tool, command, matchedPattern: overall.matchedPattern });
         const answer = await promptUser(ctx, answerTitle, askUnits, patterns);
-        if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId }); return undefined; }
-        if (answer.kind === "session") { patterns.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId }); return undefined; }
+        if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId, answer: "yes" }); return undefined; }
+        if (answer.kind === "session") { patterns.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionPatterns: patterns }); return undefined; }
         logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
         return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this command: ${answer.reason}` : "The user denied this command." };
       };
@@ -742,8 +754,8 @@ export default function (pi: ExtensionAPI) {
       const requestId = randomUUID();
       logReview({ event: "permission_request.waiting", requestId, surface, toolName: tool, path: rawPath, target: value, matchedPattern: check.matchedPattern });
       const answer = await promptUser(ctx, `Allow ${tool}${rawPath ? ` (${rawPath})` : ""}?`, [fakeUnit], [value]);
-      if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId }); return undefined; }
-      if (answer.kind === "session") { sessionTools.add(`${surface}:${value}`); logReview({ event: "permission_request.approved", requestId }); return undefined; }
+      if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId, answer: "yes" }); return undefined; }
+      if (answer.kind === "session") { sessionTools.add(`${surface}:${value}`); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionTools: [`${surface}:${value}`] }); return undefined; }
       logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
       return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this tool call: ${answer.reason}` : "The user denied this tool call." };
     };
