@@ -49,7 +49,9 @@ something permanently, add a rule to `local.json` as below. The `s`
 patterns open in an editor first, prefilled with the suggestions, so the
 grant can be narrowed or widened for this session; cancelling keeps the
 suggestions. The prompt lists every unit of the call with its verdict
-(`?` asks, `+` already allowed). It reads its policy from
+(`?` asks, `+` already allowed), and wraps every line to the terminal
+width — Pi crashes outright on a rendered line wider than the terminal,
+which a long "yes for this session" pattern list used to produce. It reads its policy from
 `~/.pi/agent/extensions/permission-gate/config.json`; on first start it adopts
 any `local.json` left by the former third-party add-on, minus a rule that
 asked before every commit.

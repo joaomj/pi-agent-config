@@ -129,6 +129,8 @@ PI_CODING_AGENT_DIR="${work}/gate-strict" "${jiti}" "${work}/gate-strict-probe.t
 # pattern can cover that phantom unit, so every later command asked again.
 # Bare units (`hostname`, `done 2>&1`) had the same never-covering flaw.
 cat > "${work}/gate-session-probe.ts" <<EOF
+// Visible width like pi-tui measures it: wide (CJK) characters count 2.
+const visibleWidth = (line: string) => [...line].reduce((n, ch) => n + ((ch.codePointAt(0) ?? 0) >= 0x3000 ? 2 : 1), 0);
 import gate from "${repo_root}/extensions/permission-gate.ts";
 let handler: any;
 gate({ on(event: string, fn: any) { if (event === "tool_call") handler = fn; } } as never);
@@ -168,9 +170,16 @@ await expect("some-new-command-xyz arg", true);
 await expect("some-new-command-xyz other", false);
 await expect("longline-probe-cmd " + "x".repeat(200), true);
 for (const line of lastComponent.render(40)) {
-  if (line.length > 40) {
+  if (visibleWidth(line) > 40) {
     bad++;
-    console.error("session probe: prompt line exceeds render width (" + line.length + " > 40): " + line.slice(0, 60));
+    console.error("session probe: prompt line exceeds render width (" + visibleWidth(line) + " > 40): " + line.slice(0, 60));
+  }
+}
+await expect("widechar-probe-cmd " + "界".repeat(100), true);
+for (const line of lastComponent.render(40)) {
+  if (visibleWidth(line) > 40) {
+    bad++;
+    console.error("session probe: wide-char prompt line exceeds render width (" + visibleWidth(line) + " > 40): " + line.slice(0, 60));
   }
 }
 process.exit(bad ? 1 : 0);
