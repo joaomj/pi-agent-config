@@ -40,13 +40,15 @@ Job logs live under `$XDG_STATE_HOME/pi-detached/`, outside the project.
 
 This package's own [`permission-gate`](../extensions/permission-gate.ts) asks
 or denies before tool calls, MCP calls from `codemode` included. The default
-is ask: a command or tool no rule matches prompts. A prompt offers five
+is ask: a command or tool no rule matches prompts. A prompt offers four
 choices — yes once (`y`), yes for the suggested patterns for this session
-(`s`), permanently allow (`p`, saved as allow rules in `local.json`), no
-(`n`), and no with a reason (`r`, returned to the agent) — one press each.
-The `s` and `p` patterns open in an editor first, prefilled with the
-suggestions, so the grant can be narrowed or widened; cancelling keeps
-the suggestions. The prompt lists every unit of the call with its verdict
+(`s`), no (`n`), and no with a reason (`r`, returned to the agent) — one
+press each. Session answers are memory only: they are never written to
+the policy files and are forgotten when the session ends; to allow
+something permanently, add a rule to `local.json` as below. The `s`
+patterns open in an editor first, prefilled with the suggestions, so the
+grant can be narrowed or widened for this session; cancelling keeps the
+suggestions. The prompt lists every unit of the call with its verdict
 (`?` asks, `+` already allowed). It reads its policy from
 `~/.pi/agent/extensions/permission-gate/config.json`; on first start it adopts
 any `local.json` left by the former third-party add-on, minus a rule that

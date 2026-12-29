@@ -129,20 +129,17 @@ PI_CODING_AGENT_DIR="${work}/gate-strict" "${jiti}" "${work}/gate-strict-probe.t
 # pattern can cover that phantom unit, so every later command asked again.
 # Bare units (`hostname`, `done 2>&1`) had the same never-covering flaw.
 cat > "${work}/gate-session-probe.ts" <<EOF
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import gate from "${repo_root}/extensions/permission-gate.ts";
 let handler: any;
 gate({ on(event: string, fn: any) { if (event === "tool_call") handler = fn; } } as never);
 let prompts = 0;
-let answerKey = "s";
 const ctx: any = {
   mode: "tui", hasUI: true,
   ui: {
     custom: (factory: any) => new Promise((resolve: any) => {
       prompts++;
       const component = factory({ requestRender() {} }, { fg: (_c: string, text: string) => text }, {}, resolve);
-      component.handleInput(answerKey);
+      component.handleInput("s");
     }),
     input: async () => undefined,
     editor: async () => undefined,
@@ -167,14 +164,6 @@ await expect("for a in x y; do wget \$a; done", true);
 await expect("for b in p q; do wget \$b; done 2>&1", false);
 await expect("some-new-command-xyz arg", true);
 await expect("some-new-command-xyz other", false);
-answerKey = "p";
-await expect("permanent-probe-cmd arg", true);
-await expect("permanent-probe-cmd other", false);
-const local = JSON.parse(readFileSync(join(process.env.PI_CODING_AGENT_DIR ?? "", "extensions/permission-gate/local.json"), "utf8"));
-if (local.permission?.bash?.["permanent-probe-cmd *"] !== "allow") {
-  bad++;
-  console.error("session probe: permanent grant was not saved to local.json: " + JSON.stringify(local));
-}
 process.exit(bad ? 1 : 0);
 EOF
 PI_CODING_AGENT_DIR="${work}/gate-session" "${jiti}" "${work}/gate-session-probe.ts" || fail "a session approval did not cover the next matching command (or a new command was not asked about)"
