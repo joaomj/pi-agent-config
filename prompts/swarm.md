@@ -24,8 +24,7 @@ launching anything:
   asking. When the file is missing, malformed, or names a model no longer
   scoped, ask the user before launching — with the `ask_user` tool when
   available, else numbered questions in chat that one reply can answer.
-  Never call `contact_supervisor` yourself: only subagents have a
-  supervisor, so at top level it always fails. The asking shape is:
+  The asking shape is:
   1. Worker model (runs many times in parallel, so usually the cheapest or
      fastest scoped model). 2. Synthesizer model (runs once, reads every
      finding, so usually the strongest scoped model, often the session
@@ -38,9 +37,9 @@ launching anything:
   hardcoded model, and never silently inherit this session's model for
   the workers.
 
-Set the model per launch (`model` on each task, or the top-level `model`
-for one child); do not rely on agent defaults, which inherit this
-session's model.
+Set the model on every launch (`model` parameter of the `subagent`
+call): omitting it makes the child inherit this session's model and
+thinking level, which is never what a worker or the synthesizer wants.
 
 ## 1. Split into disjoint lenses
 
@@ -69,52 +68,54 @@ directly instead of launching a swarm.
 
 ## 2. Launch the workers in parallel
 
-Discover agents with exactly one call — `tools.subagent_agents({})` via
-codemode — then stop discovering. If that call is unavailable or fails,
-stop hunting (no grepping bundles or agent files) and use the names
-below. Pick per lens:
+Workers are plain `subagent` calls (`@pi-plugins/subagent`): one call
+per worker, each a fresh headless Pi child with no conversation history
+and no `subagent` tool of its own. There are no worker types and nothing
+to discover — the lens and its tool rules go in the brief. Set per lens:
 
-- `delegate` for web/literature lenses. It has `bash`, so it fetches
-  with `curl`/`wget`/python `urllib` against pages and public APIs.
-- `scout` for codebase/local lenses (ignore its built-in code-context
-  output template; the swarm file format below wins).
-- `reviewer` only for local audit/feasibility lenses, never web ones.
+- Web/literature lenses fetch with `bash` + `curl`/`wget`/python
+  `urllib` against pages and public APIs.
+- Codebase/local lenses inspect with `read` and the file-search tools
+  in their toolset.
+- Local audit/feasibility lenses read and search locally only.
 
-Never use `researcher` (or `evidence-auditor`) for a web lens: those
-workers require `web_search`, `fetch_content`, `get_search_content`, and
-`source_check` from the pi-web-access add-on, which is not loaded into
-children by default — every such worker fails at startup and falls back
-to memory-only drafts. Strict-allowlist children also do not inherit
-this session's codemode/Exa tools; tell workers the real toolset (below)
-instead of assuming it. Only revisit `researcher` after its provider is
-registered for children *and* the preflight passes with it.
+Children inherit this session's active tools, so read-only is an
+instruction in the brief, not a hard limit — say so in the brief and
+verify after fan-out (below) instead of assuming it. Never tell a worker
+to use `web_search`, `fetch_content`, `get_search_content`,
+`source_check`, codemode, or Exa/MCP search tools: swarm web access is
+`bash` + `curl`/`wget`/python `urllib` only, whatever else the child can
+see.
 
 **Preflight before fan-out (never skip).** Launch ONE probe worker
-(`delegate`, worker model, sequential, not counted in N): fetch a known
-URL with `curl` (e.g. `curl -sI https://example.com`) and write a
-2-line findings file headed `# probe`. If it fails on tools, switch the
-web agent to the next fallback (`scout`, then stop and report) and
-re-probe once. Never launch N workers with an unproven agent type — a
-broken toolset found by the probe costs a minute; found by the fan-out
-it costs a full retry round.
+(single `subagent` call, worker model, sequential, not counted in N):
+fetch a known URL with `curl` (e.g. `curl -sI https://example.com`) and
+write a 2-line findings file headed `# probe`. If the probe fails — no
+`bash`, no way to write the file, child never returns — stop and report
+what failed. Never launch N workers with an unproven toolset: a broken
+probe costs a minute; found by the fan-out it costs a full retry round.
 
-Launch all workers in ONE parallel call (`tasks` array), each with
-`model: "<worker model>"`, `concurrency` set to N, and a
-label naming its lens. If the extension caps tasks per call, run the rest
-immediately in follow-up batches — same lenses, same model.
+Launch all workers in parallel in a single turn: one `subagent` call per
+worker (multiple tool calls in one block, or `Promise.allSettled` via
+codemode when available), each with `model: "<worker model>"` and a
+3–5 word `description` label naming its lens. If the harness caps
+parallel calls per turn, run the rest immediately in follow-up batches
+— same lenses, same model. Each call blocks until its child finishes
+and returns the child's final response; an error result is a failed
+worker.
 
 Give every worker this brief:
 
 - You are one lens of a swarm on: <problem>. Your lens: <lens>.
 - Read-only: no edits, no commits, no installs, except your one findings
   file.
-- Your tools are only what your agent type lists (for `delegate`/`scout`:
-  read/write/bash and file search). Do NOT call `web_search`,
-  `fetch_content`, `get_search_content`, `source_check`, codemode, or
-  Exa/MCP tools — children do not inherit them and calls will fail.
-  Web access is `bash` + `curl`/`wget`/python `urllib` only (pages,
-  arXiv, OpenAlex/Crossref and other public APIs). Cite only URLs you
-  actually fetched this run; mark anything else **unverified**.
+- Use only `read`, file search, `write` (for your findings file), and
+  `bash`. Do NOT call `web_search`, `fetch_content`,
+  `get_search_content`, `source_check`, codemode, or Exa/MCP search
+  tools, even if they appear in your toolset. Web access is `bash` +
+  `curl`/`wget`/python `urllib` only (pages, arXiv, OpenAlex/Crossref
+  and other public APIs). Cite only URLs you actually fetched this run;
+  mark anything else **unverified**.
 - Become the person we would consult on your part of the problem. If the
   brief's framing looks wrong, search the underlying problem instead and
   say so.
@@ -131,29 +132,29 @@ Give every worker this brief:
   for the same thing, and trim titles and synonyms when a search is too
   narrow or too broad. Quote or cite every claim (URL, `file:line`, or
   document + section). Label each find **evidence** or **speculation**.
-- Write findings to `.swarm/<slug>/worker-<n>.md` if your harness lets
-  you choose the path. Some agent types force their own artifact output
-  path instead — if so, that path is authoritative: write there, return
-  it exactly, and do not invent or copy paths. Return only a 5-line
-  summary plus the exact path you wrote.
-- File format (overrides any built-in template of your agent type):
-  first line exactly `# worker-<n> — <label>`, then findings and
+- Write findings to `.swarm/<slug>/worker-<n>.md` and return only a
+  5-line summary plus that exact path.
+- File format: first line exactly `# worker-<n> — <label>`, then findings and
   citations only — no Summary/Contradictions/Sources boilerplate
   sections. Cap at 250 lines (~12 KB): keep the strongest finds with
   their evidence and drop the rest; a long file is a failed file.
 
 Wait for every worker. A failed worker is reported as failed; retry it
 once, no more — a retry replaces its manifest entry, it never joins it.
+After fan-out, check `git status`: any change outside `.swarm/` means a
+worker ignored its read-only brief — quarantine that worker's draft,
+name the stray change in the final report, and retry that lens once
+with the brief repeated before any editing tools.
 
 **Build the manifest before synthesizing.** From each worker's reported
-output path, verify the file's first heading matches its lens label,
-then copy it to `.swarm/<slug>/worker-<n>.md` (probe and failed drafts
-go to `.swarm/<slug>/failed/`, never deleted silently). The manifest is
-the explicit list of exactly N verified files. The synthesizer reads
-that list — never a `worker-*.md` glob, which would sweep in failed
-drafts and retries and double-count them. If a copy's heading does not
-match its lens, the mapping is wrong: fix the mapping, do not let the
-synthesizer guess.
+output path, verify the file exists and its first heading matches its
+lens label (workers write directly to `.swarm/<slug>/worker-<n>.md`;
+move probe and failed drafts to `.swarm/<slug>/failed/`, never deleted
+silently). The manifest is the explicit list of exactly N verified
+files. The synthesizer reads that list — never a `worker-*.md` glob,
+which would sweep in failed drafts and retries and double-count them.
+If a file's heading does not match its lens, the mapping is wrong: fix
+the mapping, do not let the synthesizer guess.
 
 Judge the time against the whole goal — what a better
 answer could change, and what being wrong would cost. If a broad
@@ -164,8 +165,9 @@ synthesis.
 
 ## 3. Synthesize
 
-Launch ONE child (`oracle`) with `model: "<synthesizer model>"`,
-fresh context, read-only, briefed with the user's original problem
+Launch ONE `subagent` call with `model: "<synthesizer model>"` and a
+short description label, fresh context, briefed as read-only (read the
+listed files, write nothing, no web) with the user's original problem
 verbatim and to:
 
 - Read exactly the manifest files the caller lists (one verified file
