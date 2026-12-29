@@ -2,6 +2,16 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.21.0] - 2026-12-29
+
+### Added
+
+- feat: bundle subagent, drop pattern editor from session grants
+
+### Changed
+
+- docs: subagent removal also covers project-scoped installs
+
 ## [v0.20.0] - 2026-12-29
 
 ### Added
