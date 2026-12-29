@@ -153,7 +153,6 @@ const ctx: any = {
       component.handleInput("s");
     }),
     input: async () => undefined,
-    editor: async () => undefined,
     select: async () => undefined,
   },
 };

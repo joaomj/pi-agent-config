@@ -64,7 +64,10 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    and `~/.pi/agent/extensions/startup-time.ts.disabled` if they exist; none
    is shipped any more, and the last one is not even loaded. (The permission
    policy is not the same protection as `plan-file-guard.ts` — see
-   [Fast compaction](extensions.md#fast-compaction).)
+   [Fast compaction](extensions.md#fast-compaction).) Also run
+   `pi remove npm:@pi-plugins/subagent` if `pi list` shows it as a separate
+   entry: this package bundles it, and `pi update --extensions` will not
+   remove the separate copy, so both would register the `subagent` tool.
 
 2. Update, then restart Pi:
 
@@ -111,15 +114,6 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
 
 3. Restart Pi. Running sessions do not load the package.
 
-4. Optional: install subagents for the `/swarm` prompt. This package does
-   not bundle `@pi-plugins/subagent`, so `/swarm` fails without it:
-
-   ```bash
-   pi install npm:@pi-plugins/subagent
-   ```
-
-   Skip this step if you do not use `/swarm`. See
-   [Subagents (separate install)](extensions.md#subagents-separate-install).
 
 ## Upgrade from an older version
 
@@ -167,9 +161,10 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    policy is not the same protection — see
    [Fast compaction](extensions.md#fast-compaction)).
 
-   Do not remove `npm:@pi-plugins/subagent` if `pi list` shows it. This
-   package does not bundle it, and `/swarm` needs it. (The older
-   `npm:pi-subagents` is no longer used by `/swarm`; remove it if listed.)
+   Remove `npm:@pi-plugins/subagent` if `pi list` shows it as a separate
+   entry: this package bundles it now, and two copies register the same
+   `subagent` tool. (The older `npm:pi-subagents` is no longer used by
+   `/swarm`; remove it if listed.)
    This package now ships its own permission gate and no longer bundles
    `@gotgenes/pi-permission-system`; a separate entry for the old add-on
    would gate every tool call twice, so remove it as listed above if it is

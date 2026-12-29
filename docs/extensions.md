@@ -45,10 +45,9 @@ choices — yes once (`y`), yes for the suggested patterns for this session
 (`s`), no (`n`), and no with a reason (`r`, returned to the agent) — one
 press each. Session answers are memory only: they are never written to
 the policy files and are forgotten when the session ends; to allow
-something permanently, add a rule to `local.json` as below. The `s`
-patterns open in an editor first, prefilled with the suggestions, so the
-grant can be narrowed or widened for this session; cancelling keeps the
-suggestions. The prompt lists every unit of the call with its verdict
+something permanently, add a rule to `local.json` as below. Pressing `s`
+applies the suggested patterns as shown for this session, with no editing
+step. The prompt lists every unit of the call with its verdict
 (`?` asks, `+` already allowed), and wraps every line to the terminal
 width — Pi crashes outright on a rendered line wider than the terminal,
 which a long "yes for this session" pattern list used to produce. It reads its policy from
@@ -182,17 +181,12 @@ until a task loads the skill. An optional local MCP entry
 [user-browser skill](../skills/tooling/user-browser/SKILL.md#the-same-browser-over-mcp-optional-local-config);
 it is local config, not part of this package.
 
-### Subagents (separate install)
+### Subagents
 
 [`@pi-plugins/subagent`](https://www.npmjs.com/package/@pi-plugins/subagent)
-is not bundled in this package. Install it separately if you want the
-[`/swarm`](../prompts/swarm.md) prompt:
-
-```bash
-pi install npm:@pi-plugins/subagent
-```
-
-It gives the agent one `subagent` tool that spawns a fresh headless Pi
+0.5.2 is bundled in this package and provides the `subagent` tool the
+[`/swarm`](../prompts/swarm.md) prompt uses. Do not install it separately:
+two copies register the same tool and Pi then does not start. It gives the agent one `subagent` tool that spawns a fresh headless Pi
 child per call, each with its own model override, and bundles no prompts
 or skills of its own. Installing it only loads the tool. Nothing spawns
 until you ask, and `/swarm` is the only prompt here that asks. The prompt decides
