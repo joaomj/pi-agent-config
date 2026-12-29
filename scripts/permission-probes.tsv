@@ -90,3 +90,12 @@ ask	sed 's/a/b/eg' f.txt
 ask	sed -f evil.sed f.txt
 deny	cat <(echo $(echo $(gh auth token)))
 allow	echo $((1+2))
+deny	bash -cls "gh auth token"
+ask	bash -cls "git push"
+deny	bash -cl "gh auth token"
+deny	echo $(( $(gh auth token) ))
+ask	echo $(( $(git push) ))
+ask	sed '1 e git push' f.txt
+ask	sed -e '1 e git push' f.txt
+ask	sed '$ e id' f.txt
+ask	awk 'BEGIN{c="git push"; print "x" | c}'

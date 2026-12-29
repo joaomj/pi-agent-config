@@ -278,7 +278,8 @@ function matchingParen(text: string, open: number): number {
  * Inner commands of `$(...)`, `<(...)`, `>(...)`, and backticks, judged
  * beside the outer unit. A balanced-parenthesis scan (not a regex, which
  * cannot bound nesting) extracts substitutions at any depth, recursively;
- * arithmetic expansion `$((...))` runs no command and is skipped.
+ * inside arithmetic expansion `$((...))` only the substitutions are
+ * extracted, not the arithmetic text itself.
  */
 function substitutionUnits(command: string): string[] {
   const out: string[] = [];
@@ -300,8 +301,13 @@ function substitutionUnits(command: string): string[] {
       const isSub = ch === "$" ? text[i + 1] === "(" : !quote && (ch === "<" || ch === ">") && text[i + 1] === "(";
       if (!isSub) continue;
       if (ch === "$" && text[i + 2] === "(") { // $(( arithmetic expansion
+        // Arithmetic itself runs no command, but substitutions inside it
+        // do execute: scan the interior for them without judging the
+        // arithmetic text itself as a command.
+        const innerClose = matchingParen(text, i + 2);
         const outer = matchingParen(text, i + 1);
-        if (outer < 0) return;
+        if (innerClose < 0 || outer < 0) return;
+        scan(text.slice(i + 3, innerClose));
         i = outer;
         continue;
       }
@@ -379,14 +385,24 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
  * (the unit itself is judged).
  */
 const SHELL_LONG_ARG = new Set(["--rcfile", "--init-file"]);
-const SHELL_LONG_FLAG = new Set(["--login", "--noprofile", "--norc", "--posix", "--restricted", "--verbose", "--help", "--version", "--interactive", "--privileged", "--dump-pools", "--dump-strings"]);
+const SHELL_LONG_FLAG = new Set(["--login", "--noprofile", "--norc", "--posix", "--restricted", "--verbose", "--help", "--version", "--interactive", "--privileged", "--debug", "--debugger", "--noediting", "--pretty-print", "--dump-pools", "--dump-po-strings", "--dump-strings"]);
+// Bash's documented short options; anything else fails closed to a prompt.
+const SHELL_SHORT_FLAGS = new Set("abcdefhiklmnoprstuvxBCDEHOPT".split(""));
 
 function shellCode(tokens: string[]): { kind: "command"; payload: string } | { kind: "stdin" } | undefined {
   if (!SHELLS.has(tokens[0])) return undefined;
+  // Options are parsed as the shell parses them: clusters of single-letter
+  // flags (`-cls` is `-c -l -s`, never a payload in the same token), `-o`/`-O`
+  // taking the rest of their token or the next argument, and only the first
+  // non-option argument being the `-c` program (later ones set $0/$@).
+  let sawC = false, sawS = false;
+  const afterOptions = (index: number) =>
+    sawC ? (tokens[index] ? { kind: "command" as const, payload: tokens[index] } : { kind: "stdin" as const })
+    : sawS ? { kind: "stdin" as const } : undefined;
   for (let i = 1; i < tokens.length; i++) {
     const token = tokens[i];
-    if (token === "--") return undefined;
-    if ((!token.startsWith("-") && !token.startsWith("+")) || token === "-" || token === "+") return undefined;
+    if (token === "--") return afterOptions(i + 1);
+    if ((!token.startsWith("-") && !token.startsWith("+")) || token === "-" || token === "+") return afterOptions(i);
     if (token.startsWith("--")) {
       const name = token.split("=")[0];
       if (SHELL_LONG_ARG.has(name)) { if (!token.includes("=")) i++; continue; }
@@ -398,18 +414,14 @@ function shellCode(tokens: string[]): { kind: "command"; payload: string } | { k
     const sign = token[0], body = token.slice(1);
     for (let j = 0; j < body.length; j++) {
       const flag = body[j];
+      if (!SHELL_SHORT_FLAGS.has(flag)) return { kind: "stdin" }; // unrecognized option: fail closed
       if (flag === "o" || flag === "O") { if (j === body.length - 1) i++; break; }
       if (sign !== "-") continue;
-      if (flag === "c") {
-        // Only the first argument after -c is the program; later ones set
-        // $0/positional parameters and are never executed.
-        const payload = body.slice(j + 1) || tokens[i + 1];
-        return payload ? { kind: "command", payload } : { kind: "stdin" };
-      }
-      if (flag === "s") return { kind: "stdin" };
+      if (flag === "c") sawC = true;
+      else if (flag === "s") sawS = true;
     }
   }
-  return undefined;
+  return afterOptions(tokens.length);
 }
 
 /** Whether a sed unit executes a command (`e` command, the `e` substitution flag, or a `-f` script file the gate cannot see). */
@@ -431,14 +443,16 @@ function sedExecutes(tokens: string[], normalized: string): boolean {
   return scripts.some((script) => /(?:^|[;{}0-9,$])\s*e(?:\s|$|;)/.test(script));
 }
 
-/** Whether an awk unit runs a command (`system(`, a pipe to/from a command, or a `-f` script file). */
+/** Whether an awk unit runs a command (`system(`, any pipe to/from a command expression, or a `-f` script file). */
 function awkExecutes(tokens: string[], normalized: string): boolean {
   if (tokens.some((t) => t === "-f" || t === "--file" || t.startsWith("--file=") || (/^-f/.test(t) && t.length > 2))) return true;
+  // A single `|` in an awk program pipes to or from a command whose target
+  // may be any expression (a literal, a variable, a call), so fail closed
+  // on any pipe outside a string literal instead of judging the target.
+  const outsideStrings = normalized.replace(/"([^"\\]|\\.)*"/g, '""');
   return /system\s*\(/.test(normalized)
-    || /\|\s*&?\s*getline\b/.test(normalized)
-    || /\|&/.test(normalized)
-    || /\bprint(?:f)?\b[^;]*\|\s*["(]/.test(normalized)
-    || /(?:^|[^|])\|\s*"/.test(normalized);
+    || /\|&/.test(outsideStrings)
+    || /(?<![|])\|(?![|&])/.test(outsideStrings);
 }
 
 /**
@@ -515,7 +529,10 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
       const rank = { allow: 0, ask: 1, deny: 2 } as const;
       if (rank[payloadCheck.state] > rank[unit.check.state]) unit.check = { ...payloadCheck };
     } else if (unit.check.state === "allow") {
-      const forcing = shell?.kind === "stdin" ? `${tokens[0]} -s*` : executorAsk(tokens, normalized);
+      // Executor checks take the quote-aware tokens as written: the
+      // normalized form loses the quoting that keeps a sed script with
+      // spaces (`'1 e …'`) in one piece.
+      const forcing = shell?.kind === "stdin" ? `${tokens[0]} -s*` : executorAsk(rawTokens, normalized);
       if (forcing) unit.check = { state: "ask", matchedPattern: forcing, reason: `This command runs other commands the gate cannot judge (${normalized}); approval asks for them.` };
     }
     // A credential path named anywhere denies (or asks) regardless of the command.
