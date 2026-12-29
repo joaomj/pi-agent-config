@@ -64,10 +64,14 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    and `~/.pi/agent/extensions/startup-time.ts.disabled` if they exist; none
    is shipped any more, and the last one is not even loaded. (The permission
    policy is not the same protection as `plan-file-guard.ts` — see
-   [Fast compaction](extensions.md#fast-compaction).) Also run
-   `pi remove npm:@pi-plugins/subagent` if `pi list` shows it as a separate
-   entry: this package bundles it, and `pi update --extensions` will not
-   remove the separate copy, so both would register the `subagent` tool.
+   [Fast compaction](extensions.md#fast-compaction).) Also remove
+   `npm:@pi-plugins/subagent` if `pi list` shows it as a separate entry,
+   under either User packages or Project packages: this package bundles
+   it, and `pi update --extensions` will not remove the separate copy, so
+   both would register the `subagent` tool and Pi would not start. The
+   plain form removes the user entry; for a project entry also run
+   `pi remove -l npm:@pi-plugins/subagent`, then check `pi list` shows
+   none left before updating.
 
 2. Update, then restart Pi:
 
@@ -162,8 +166,11 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    [Fast compaction](extensions.md#fast-compaction)).
 
    Remove `npm:@pi-plugins/subagent` if `pi list` shows it as a separate
-   entry: this package bundles it now, and two copies register the same
-   `subagent` tool. (The older `npm:pi-subagents` is no longer used by
+   entry, under either User packages or Project packages: this package
+   bundles it now, and two copies register the same `subagent` tool. The
+   plain `pi remove` form removes the user entry; for a project entry use
+   `pi remove -l npm:@pi-plugins/subagent` instead, and check `pi list`
+   shows none left. (The older `npm:pi-subagents` is no longer used by
    `/swarm`; remove it if listed.)
    This package now ships its own permission gate and no longer bundles
    `@gotgenes/pi-permission-system`; a separate entry for the old add-on
