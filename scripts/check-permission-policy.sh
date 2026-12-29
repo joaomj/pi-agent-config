@@ -133,12 +133,14 @@ import gate from "${repo_root}/extensions/permission-gate.ts";
 let handler: any;
 gate({ on(event: string, fn: any) { if (event === "tool_call") handler = fn; } } as never);
 let prompts = 0;
+let lastComponent: any;
 const ctx: any = {
   mode: "tui", hasUI: true,
   ui: {
     custom: (factory: any) => new Promise((resolve: any) => {
       prompts++;
       const component = factory({ requestRender() {} }, { fg: (_c: string, text: string) => text }, {}, resolve);
+      lastComponent = component;
       component.handleInput("s");
     }),
     input: async () => undefined,
@@ -164,6 +166,13 @@ await expect("for a in x y; do wget \$a; done", true);
 await expect("for b in p q; do wget \$b; done 2>&1", false);
 await expect("some-new-command-xyz arg", true);
 await expect("some-new-command-xyz other", false);
+await expect("longline-probe-cmd " + "x".repeat(200), true);
+for (const line of lastComponent.render(40)) {
+  if (line.length > 40) {
+    bad++;
+    console.error("session probe: prompt line exceeds render width (" + line.length + " > 40): " + line.slice(0, 60));
+  }
+}
 process.exit(bad ? 1 : 0);
 EOF
 PI_CODING_AGENT_DIR="${work}/gate-session" "${jiti}" "${work}/gate-session-probe.ts" || fail "a session approval did not cover the next matching command (or a new command was not asked about)"

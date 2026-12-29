@@ -691,7 +691,21 @@ async function promptUser(ctx: ExtensionContext, title: string, displayUnits: Ba
   ];
   // Every unit with its verdict, so the chain reads as it runs: an asking
   // unit is the one to judge, allowed ones show why they are not asked about.
-  const detail = displayUnits.map((u) => `${u.check.state === "ask" ? "?" : "+"} $ ${u.normalized.slice(0, 220)}`).join("\n");
+  // Long units (an ssh remote command can run to thousands of characters)
+  // are capped here and wrapped to the terminal width at render time, so
+  // no rendered line ever exceeds the width the TUI gave us.
+  const detail = displayUnits.map((u) => `${u.check.state === "ask" ? "?" : "+"} $ ${u.normalized.slice(0, 240)}`).join("\n");
+  const wrap = (line: string, width: number): string[] => {
+    const w = Math.max(20, width);
+    const out: string[] = [];
+    let rest = line;
+    while (rest.length > w) {
+      out.push(rest.slice(0, w));
+      rest = `  ${rest.slice(w)}`;
+    }
+    out.push(rest);
+    return out;
+  };
   const finishReason = async (): Promise<PromptAnswer> =>
     ({ kind: "deny", reason: (await ctx.ui.input("Reason for denying", "Tell the agent why"))?.trim() || undefined });
 
@@ -709,12 +723,13 @@ async function promptUser(ctx: ExtensionContext, title: string, displayUnits: Ba
     const component = {
       render(width: number): string[] {
         if (reasonInput) return ["Reason for denying (Enter to send, Esc for No):", ...reasonInput.render(width)];
-        const lines = [theme.fg("warning", title), ...detail.split("\n").map((l) => theme.fg("dim", l.slice(0, Math.max(20, width))))];
+        const lines = wrap(title, width).map((l) => theme.fg("warning", l));
+        for (const l of detail.split("\n")) for (const w of wrap(l, width)) lines.push(theme.fg("dim", w));
         options.forEach((option, i) => {
           const marker = i === selected ? "▶" : " ";
-          lines.push(`${marker} (${option.key}) ${option.label}`);
+          lines.push(...wrap(`${marker} (${option.key}) ${option.label}`, width));
         });
-        lines.push(theme.fg("dim", "y/s/n/r, arrows to move, Enter to choose — one press commits"));
+        for (const w of wrap("y/s/n/r, arrows to move, Enter to choose — one press commits", width)) lines.push(theme.fg("dim", w));
         return lines;
       },
       invalidate() { reasonInput?.invalidate(); },
