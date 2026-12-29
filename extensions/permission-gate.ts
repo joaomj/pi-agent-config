@@ -11,8 +11,14 @@
  *   early in the shipped bash rules, denies and asks after them, and narrow
  *   allow exceptions last, so e.g. commits are silent while `git add -A`
  *   is denied and `chmod +x` is allowed but other `chmod` asks.
- * - Bash commands are split into units on top-level `&&`, `||`, `;`, `|`
- *   and `&`; each unit is judged on its own, after stripping leading
+ * - Bash commands are read with a real shell parser (`unbash`, the same
+ *   approach pi-guard uses): every command the shell would run — in
+ *   chains, pipelines, substitutions, loops and conditionals — is a unit,
+ *   sliced from the source by its position. Mid-word redirections such
+ *   as `2>&1` are the parser's business, not a splitter's. Only when the
+ *   parser rejects the command does the older hand splitter (top-level
+ *   `&&`, `||`, `;`, `|`, `|&`, background `&`; a redirection's `&` is not
+ *   a separator) take over. Each unit is judged on its own, after stripping leading
  *   assignments and wrappers (`env FOO=1`, `time`, `timeout 30`, `nice`)
  *   and `git` global options (`git -C <dir> push` judges as `git push`).
  *   Command substitutions (including process substitutions) are judged
@@ -28,7 +34,13 @@
  *   the suggested patterns for this session, `n` no, `r` no with a reason
  *   (the reason is returned to the agent so it can change approach).
  *   One press commits; there is no double-press confirmation. Without a
- *   UI an "ask" is denied with a reason saying so.
+ *   UI an "ask" is denied with a reason saying so. Session answers are
+ *   memory only: nothing is written to the policy files, and everything
+ *   is forgotten when the session ends. The `s` patterns open in an
+ *   editor first, prefilled with the suggestions, so the grant can be
+ *   narrowed or widened before it applies in this session; cancelling
+ *   the editor keeps the suggestions. The prompt shows every unit of the
+ *   call with its verdict, not only the asking ones.
  * - Other extensions can allow asking units without a prompt through
  *   `registerAuthorizer` on the service this extension publishes at
  *   `Symbol.for("@joaomj/pi-agent-config:permission-gate")` (the ticket
@@ -50,7 +62,8 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Input, matchesKey } from "@earendil-works/pi-tui";
+import { Input, matchesKey, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { parse as parseShell } from "unbash";
 
 export const GATE_KEY = Symbol.for("@joaomj/pi-agent-config:permission-gate");
 
@@ -207,8 +220,12 @@ function splitTopLevel(command: string): string[] {
     if (depth === 0) {
       if (ch === "\n" || ch === ";") { flush(); continue; }
       if (ch === "&" && command[i + 1] === "&") { flush(); i++; continue; }
-      if (ch === "|" && command[i + 1] === "|") { flush(); i++; continue; }
-      if (ch === "&") { flush(); continue; }
+      if (ch === "|" && (command[i + 1] === "|" || command[i + 1] === "&")) { flush(); i++; continue; }
+      // `&` in a redirection (`2>&1`, `>&2`, `&>file`, `&>>file`) is not a
+      // separator: splitting there judged the target fd (`1`) as a command
+      // of its own, which no session pattern could ever cover, so every
+      // later command asked again however the user answered.
+      if (ch === "&" && command[i - 1] !== ">" && command[i - 1] !== "<" && command[i + 1] !== ">") { flush(); continue; }
       if (ch === "|") { flush(); continue; }
     }
     current += ch;
@@ -492,15 +509,113 @@ interface BashUnit {
   hasPrecedingCd: boolean;
 }
 
+/**
+ * Every `Command` node of the `unbash` parse, sliced from the source by
+ * position, in the order the walk meets them (source order for chains,
+ * outer before the commands nested in its words), plus the words and
+ * redirect targets that live outside `Command` nodes (loop word lists,
+ * `case` operands/patterns, `[[ ... ]]` operands, and redirects on
+ * compound statements such as `{ ...; } < file`). Returns undefined when
+ * the parser rejects the command or finds no `Command` node, and the caller
+ * falls back to the hand splitter. The parser leaves word expansions opaque
+ * (a word is text with a position), so commands inside `$(...)`,
+ * `<(...)` and here-doc bodies never appear as nodes; the caller adds
+ * those from the substitution scanner.
+ */
+function astCommandUnits(command: string): { units: string[]; extraWords: string[] } | undefined {
+  let ast: unknown;
+  try {
+    ast = parseShell(command);
+  } catch {
+    return undefined;
+  }
+  if (!ast || typeof ast !== "object") return undefined;
+  if (Array.isArray((ast as { errors?: unknown }).errors) && (ast as { errors: unknown[] }).errors.length > 0) return undefined;
+  const out: string[] = [];
+  const extraWords: string[] = [];
+  const seenRanges = new Set<string>();
+  const seenWords = new Set<string>();
+  const seenObjects = new Set<object>();
+  const addWord = (w: unknown) => {
+    if (!w || typeof w !== "object") return;
+    const text = (w as { text?: unknown }).text;
+    if (typeof text === "string" && text && !seenWords.has(text)) {
+      seenWords.add(text);
+      extraWords.push(text);
+    }
+  };
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object" || seenObjects.has(node)) return;
+    seenObjects.add(node);
+    const rec = node as {
+      type?: string; pos?: number; end?: number;
+      wordlist?: unknown; word?: unknown; pattern?: unknown;
+      operand?: unknown; left?: unknown; right?: unknown; redirects?: unknown;
+    };
+    if (rec.type === "Command" && typeof rec.pos === "number" && typeof rec.end === "number" && rec.end > rec.pos) {
+      const key = `${rec.pos}:${rec.end}`;
+      if (!seenRanges.has(key)) {
+        seenRanges.add(key);
+        const slice = command.slice(rec.pos, rec.end).trim();
+        if (slice) out.push(slice);
+      }
+    } else if (rec.type && rec.type !== "Command") {
+      // Words outside `Command` slices never reach the per-unit checks below.
+      if (rec.type === "For" || rec.type === "Select") {
+        if (Array.isArray(rec.wordlist)) rec.wordlist.forEach(addWord);
+      } else if (rec.type === "Case") {
+        addWord(rec.word);
+      } else if (rec.type === "CaseItem") {
+        if (Array.isArray(rec.pattern)) rec.pattern.forEach(addWord);
+      } else if (rec.type === "TestUnary") {
+        addWord(rec.operand);
+      } else if (rec.type === "TestBinary") {
+        addWord(rec.left);
+        addWord(rec.right);
+      }
+    }
+    // Redirects on a `Statement` or other non-`Command` node sit outside
+    // every inner `Command` slice; here-doc delimiters (`<< WORD`) are not paths.
+    if (rec.type !== "Command" && Array.isArray(rec.redirects)) {
+      for (const redirect of rec.redirects) {
+        if (!redirect || typeof redirect !== "object") continue;
+        const r = redirect as { operator?: unknown; target?: unknown };
+        if (r.operator !== "<<" && r.operator !== "<<-") addWord(r.target);
+      }
+    }
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(walk);
+      else if (value && typeof value === "object") walk(value);
+    }
+  };
+  walk(ast);
+  return out.length > 0 ? { units: out, extraWords } : undefined;
+}
+
 function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overall: GateCheck; askUnits: BashUnit[] } {
   const heredoc = stripHeredocs(command);
-  const raws = [...splitTopLevel(heredoc.text), ...substitutionUnits(command)];
+  const ast = astCommandUnits(command);
+  const astRaws = ast?.units;
+  // With a clean parse the AST slices are the units (chains, pipelines
+  // and control-flow bodies included); substitutions are not AST nodes,
+  // so the scanner adds the commands hidden inside them (and inside
+  // here-doc bodies). Without a clean parse, the hand splitter judges.
+  const raws = astRaws
+    ? [...astRaws, ...substitutionUnits(command)]
+    : [...splitTopLevel(heredoc.text), ...substitutionUnits(command)];
   const bashMap = asMap(policy.permission?.bash);
   let seenCd = false;
   const units: BashUnit[] = [];
-  for (const raw of raws) {
+  const seenNormalized = new Set<string>();
+  for (let rawIndex = 0; rawIndex < raws.length; rawIndex++) {
+    const raw = raws[rawIndex];
     const normalized = normalizeUnit(raw);
     if (!normalized) continue;
+    // Scanner-found substitutions are appended after the AST units; only
+    // those supplements dedupe, so a command legitimately repeated in
+    // the source (`make; cd x; make`) is still judged at each place.
+    if (astRaws && rawIndex >= astRaws.length && seenNormalized.has(normalized)) continue;
+    seenNormalized.add(normalized);
     const isCd = normalized === "cd" || normalized.startsWith("cd ");
     const unit: BashUnit = {
       raw: raw.trim(),
@@ -542,6 +657,25 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
     }
     units.push(unit);
   }
+  // Words and redirect targets that live outside `Command` slices are judged
+  // for paths and specific (non-catch-all) bash rules, so a loop word list or
+  // compound redirect cannot smuggle in a credential path or metadata address.
+  // Only non-allow outcomes become units, so plain loop words (`x`, `y`) do
+  // not each become an `ask` unit the session grant must cover.
+  if (ast) {
+    for (const rawWord of ast.extraWords) {
+      const value = tokenize(rawWord).join(" ");
+      if (!value) continue;
+      let check: GateCheck = { state: "allow" };
+      const bashMatch = matchMap(bashMap, [value]);
+      if (bashMatch.matchedPattern !== "*" && bashMatch.state !== "allow") check = bashMatch;
+      for (const pathCheck of pathChecks(policy, value)) {
+        if (pathCheck.state === "deny") { check = { ...pathCheck, reason: pathCheck.reason ?? `Path ${pathCheck.matchedPattern ?? ""} is denied.` }; break; }
+        if (pathCheck.state === "ask" && check.state === "allow") check = pathCheck;
+      }
+      if (check.state !== "allow") units.push({ raw: rawWord, normalized: value, check, hasPrecedingCd: seenCd });
+    }
+  }
   // An unterminated heredoc hides the tail of the command from the gate;
   // fail closed and ask rather than judge only the first line.
   if (heredoc.unterminated)
@@ -560,9 +694,25 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
 function suggestPattern(unit: BashUnit): string {
   const tokens = unit.normalized.split(/\s+/).filter(Boolean);
   const matched = unit.check.matchedPattern;
-  if (matched && matched !== "*" && !matched.includes("-*")) return matched;
+  // Only reuse the policy pattern when it also matches the unit as a
+  // command: a path pattern (`~/.ssh/*`) judges a path argument, not the
+  // unit, so a session grant of it could never cover a later command.
+  if (matched && matched !== "*" && !matched.includes("-*") && glob(matched).test(unit.normalized)) return matched;
   const [head, sub] = tokens;
   if (!head) return "*";
+  // A bare unit (`hostname`, `done`) grants only that exact invocation:
+  // `<head>*` would also allow `git push` after bare `git` or `sudoedit`
+  // after bare `sudo`. Redirected variants carry more tokens and fall
+  // through to `<head> *` below.
+  if (tokens.length === 1) return head;
+  // Curated multi-word prefixes define the subcommand before the head
+  // alone would (`docker compose up` grants `docker compose *`, not
+  // every docker invocation); the trailing `*` form still matches the
+  // bare prefix itself.
+  for (const prefix of ["docker compose", "npm run", "git remote", "aws s3", "gcloud compute", "conda run"]) {
+    if (unit.normalized === prefix) return `${prefix}*`;
+    if (unit.normalized.startsWith(`${prefix} `)) return `${prefix} *`;
+  }
   const twoWord = new Set(["git", "gh", "npm", "yarn", "pnpm", "cargo", "docker", "kubectl", "helm", "apt", "apt-get", "uv", "pip", "pip3", "brew", "make", "terraform", "gcloud", "az", "aws"]);
   if (twoWord.has(head) && sub && !sub.startsWith("-")) return `${head} ${sub}*`;
   if (head.includes(".")) return `*${head}*`;
@@ -571,15 +721,42 @@ function suggestPattern(unit: BashUnit): string {
 
 type PromptAnswer = { kind: "yes" } | { kind: "session" } | { kind: "deny"; reason?: string };
 
+/**
+ * Let the user edit the suggested session grant patterns before the
+ * approval applies them (one per line). Cancelling, an empty result, or
+ * no editor keeps the suggestions unchanged. The grant lives in memory
+ * for this session only; nothing is saved.
+ */
+async function editGrantPatterns(ctx: ExtensionContext, patterns: string[]): Promise<string[]> {
+  if (typeof ctx.ui.editor !== "function") return patterns;
+  try {
+    const edited = await ctx.ui.editor(
+      "Patterns to allow for this session (one per line)",
+      patterns.join("\n"),
+    );
+    if (edited === undefined) return patterns;
+    const lines = [...new Set(edited.split("\n").map((l) => l.trim()).filter(Boolean))];
+    return lines.length > 0 ? lines : patterns;
+  } catch {
+    return patterns;
+  }
+}
+
 /** The interactive prompt: one press per choice in the TUI, a select elsewhere. */
-async function promptUser(ctx: ExtensionContext, title: string, askUnits: BashUnit[], patterns: string[]): Promise<PromptAnswer> {
+async function promptUser(ctx: ExtensionContext, title: string, displayUnits: BashUnit[], patterns: string[]): Promise<PromptAnswer> {
   const options = [
     { value: "yes" as const, key: "y", label: "Yes, once" },
     { value: "session" as const, key: "s", label: `Yes, for this session: ${patterns.join(", ")}` },
     { value: "deny" as const, key: "n", label: "No" },
     { value: "reason" as const, key: "r", label: "No, provide reason" },
   ];
-  const detail = askUnits.map((u) => `$ ${u.normalized}`).join("\n");
+  // Every unit with its verdict, so the chain reads as it runs: an asking
+  // unit is the one to judge, allowed ones show why they are not asked about.
+  // Long units (an ssh remote command can run to thousands of characters)
+  // are capped here and wrapped to the terminal width at render time, so
+  // no rendered line ever exceeds the width the TUI gave us — Pi throws
+  // (and the session dies) on a line wider than the terminal.
+  const detail = displayUnits.map((u) => `${u.check.state === "ask" ? "?" : "+"} $ ${u.normalized.slice(0, 240)}`).join("\n");
   const finishReason = async (): Promise<PromptAnswer> =>
     ({ kind: "deny", reason: (await ctx.ui.input("Reason for denying", "Tell the agent why"))?.trim() || undefined });
 
@@ -596,14 +773,17 @@ async function promptUser(ctx: ExtensionContext, title: string, askUnits: BashUn
     let reasonInput: Input | undefined;
     const component = {
       render(width: number): string[] {
-        if (reasonInput) return ["Reason for denying (Enter to send, Esc for No):", ...reasonInput.render(width)];
-        const lines = [theme.fg("warning", title), ...detail.split("\n").map((l) => theme.fg("dim", l.slice(0, Math.max(20, width))))];
+        if (reasonInput) return ["Reason for denying (Enter to send, Esc for No):", ...reasonInput.render(width)].flatMap((l) => wrapTextWithAnsi(l, width));
+        const lines = [theme.fg("warning", title), ...detail.split("\n").map((l) => theme.fg("dim", l))];
         options.forEach((option, i) => {
           const marker = i === selected ? "▶" : " ";
           lines.push(`${marker} (${option.key}) ${option.label}`);
         });
         lines.push(theme.fg("dim", "y/s/n/r, arrows to move, Enter to choose — one press commits"));
-        return lines;
+        // wrapTextWithAnsi measures visible width (ANSI sequences and
+        // wide characters included), unlike string length, and keeps
+        // every pattern visible across the wrapped lines.
+        return lines.flatMap((line) => wrapTextWithAnsi(line, width));
       },
       invalidate() { reasonInput?.invalidate(); },
       handleInput(data: string) {
@@ -639,6 +819,18 @@ export default function (pi: ExtensionAPI) {
   const authorizers = new Map<string, Authorizer>();
   const sessionPatterns = new Set<string>();
   const sessionTools = new Set<string>();
+  // `${surface}:${pattern}` grants from the prompt, patterns as edited by
+  // the user — checked by glob so an edited grant (`/proj/src/*`) covers
+  // the files under it, not only the exact value first asked about.
+  const sessionToolPatterns = new Set<string>();
+  const sessionCovers = (surface: string, value: string, unit?: BashUnit) =>
+    surface === "bash" && unit
+      ? [...sessionPatterns].some((pattern) => glob(pattern).test(unit.normalized))
+      : sessionTools.has(`${surface}:${value}`)
+        || [...sessionToolPatterns].some((entry) => {
+          const sep = entry.indexOf(":");
+          return entry.slice(0, sep) === surface && glob(entry.slice(sep + 1)).test(value);
+        });
   const reviewLog = join(AGENT_DIR, "extensions", "permission-gate", "logs", "pi-permission-gate-review.jsonl");
   const logReview = (row: Record<string, unknown>) => {
     try {
@@ -649,9 +841,20 @@ export default function (pi: ExtensionAPI) {
 
   const service: GateService = {
     checkPermission(surface, value) {
-      if (surface === "bash" || surface === "powershell") return bashUnits(policy, value).overall;
+      // Session grants are rules like any other: a check that would ask
+      // is allowed when every asking unit is covered. A config deny
+      // still wins — it is decided in bashUnits before grants are
+      // consulted, and a deny overall is returned as-is.
+      if (surface === "bash" || surface === "powershell") {
+        const { overall, askUnits } = bashUnits(policy, value);
+        if (overall.state === "ask" && askUnits.every((u) => sessionCovers("bash", u.normalized, u)))
+          return { state: "allow", matchedPattern: overall.matchedPattern };
+        return overall;
+      }
       if (surface === "path") return checkPath(policy, value);
-      return matchSurface(policy, surface, value);
+      const check = matchSurface(policy, surface, value);
+      if (check.state === "ask" && sessionCovers(surface, value)) return { ...check, state: "allow" };
+      return check;
     },
     registerAuthorizer(name, fn) {
       authorizers.set(name, fn);
@@ -660,10 +863,6 @@ export default function (pi: ExtensionAPI) {
   };
   (globalThis as Record<symbol, unknown>)[GATE_KEY] = service;
 
-  const sessionCovers = (surface: string, value: string, unit?: BashUnit) =>
-    surface === "bash" && unit
-      ? [...sessionPatterns].some((pattern) => glob(pattern).test(unit.normalized))
-      : sessionTools.has(`${surface}:${value}`);
 
   pi.on("tool_call", async (event, ctx) => {
     const tool = event.toolName;
@@ -678,7 +877,7 @@ export default function (pi: ExtensionAPI) {
     if (tool === "bash" || tool === "powershell") {
       const command = typeof input.command === "string" ? input.command : "";
       if (!command) return { block: true, reason: "permission-gate: bash call without a command." };
-      const { overall, askUnits } = bashUnits(policy, command);
+      const { overall, askUnits, units } = bashUnits(policy, command);
       if (overall.state === "allow") return;
       if (overall.state === "deny") return { block: true, reason: overall.reason ?? "Denied by the permission policy." };
       const patterns = askUnits.map(suggestPattern);
@@ -701,9 +900,9 @@ export default function (pi: ExtensionAPI) {
         if (byAuthorizer.every(Boolean)) return undefined;
         const requestId = randomUUID();
         logReview({ event: "permission_request.waiting", requestId, surface: "bash", toolName: tool, command, matchedPattern: overall.matchedPattern });
-        const answer = await promptUser(ctx, answerTitle, askUnits, patterns);
-        if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId }); return undefined; }
-        if (answer.kind === "session") { patterns.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId }); return undefined; }
+        const answer = await promptUser(ctx, answerTitle, units, patterns);
+        if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId, answer: "yes" }); return undefined; }
+        if (answer.kind === "session") { const granted = await editGrantPatterns(ctx, patterns); granted.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionPatterns: granted }); return undefined; }
         logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
         return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this command: ${answer.reason}` : "The user denied this command." };
       };
@@ -737,13 +936,13 @@ export default function (pi: ExtensionAPI) {
     if (check.state === "deny") return { block: true, reason: check.reason ?? `Denied by the permission policy (rule ${check.matchedPattern ?? "*"}).` };
 
     pending = async () => {
-      if (sessionTools.has(`${surface}:${value}`)) return undefined;
+      if (sessionCovers(surface, value)) return undefined;
       const fakeUnit: BashUnit = { raw: value, normalized: value, check, hasPrecedingCd: false };
       const requestId = randomUUID();
       logReview({ event: "permission_request.waiting", requestId, surface, toolName: tool, path: rawPath, target: value, matchedPattern: check.matchedPattern });
       const answer = await promptUser(ctx, `Allow ${tool}${rawPath ? ` (${rawPath})` : ""}?`, [fakeUnit], [value]);
-      if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId }); return undefined; }
-      if (answer.kind === "session") { sessionTools.add(`${surface}:${value}`); logReview({ event: "permission_request.approved", requestId }); return undefined; }
+      if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId, answer: "yes" }); return undefined; }
+      if (answer.kind === "session") { const granted = await editGrantPatterns(ctx, [value]); sessionTools.add(`${surface}:${value}`); granted.forEach((p) => sessionToolPatterns.add(`${surface}:${p}`)); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionTools: granted.map((p) => `${surface}:${p}`) }); return undefined; }
       logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
       return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this tool call: ${answer.reason}` : "The user denied this tool call." };
     };

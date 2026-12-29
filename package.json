@@ -24,7 +24,8 @@
   },
   "dependencies": {
     "@ff-labs/pi-fff": "0.12.1",
-    "@opencode/browse": "0.5.2"
+    "@opencode/browse": "0.5.2",
+    "unbash": "4.0.12"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*"
@@ -58,7 +59,8 @@
     "typescript": "7.1.2"
   },
   "bundledDependencies": [
-    "@ff-labs/pi-fff"
+    "@ff-labs/pi-fff",
+    "unbash"
   ],
   "optionalDependencies": {
     "@ff-labs/fff-bin-android-arm64": "0.12.1",

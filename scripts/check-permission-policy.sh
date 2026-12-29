@@ -91,6 +91,13 @@ const cases: [string, string][] = [
   ["deny", "cat <(gh auth token)"],
   ["deny", "cat .aws/credentials"],
   ["ask", "cat .ssh/config"],
+  ["deny", "{ cat; } < ~/.aws/credentials"],
+  ["deny", "( cat ) < .aws/credentials"],
+  ["deny", 'for f in ~/.aws/credentials; do cat "\$f"; done'],
+  ["deny", "{ echo data; } > .env"],
+  ["deny", "{ echo hi; } > /dev/tcp/169.254.169.254/80"],
+  ["ask", "case ~/.ssh/config in *) echo ok ;; esac"],
+  ["ask", "[[ -f ~/.ssh/config ]] && echo ok"],
 ];
 let bad = 0;
 for (const [expected, command] of cases) {
@@ -124,7 +131,73 @@ process.exit(bad ? 1 : 0);
 EOF
 PI_CODING_AGENT_DIR="${work}/gate-strict" "${jiti}" "${work}/gate-strict-probe.ts" || fail "an outer deny rule for -c shells was overwritten by an allowed payload"
 
+# A "yes for this session" must cover the next matching command. Regression:
+# `2>&1` was split at `&`, judging the fd `1` as its own command; no session
+# pattern can cover that phantom unit, so every later command asked again.
+# Bare units (`hostname`, `done 2>&1`) had the same never-covering flaw.
+cat > "${work}/gate-session-probe.ts" <<EOF
+// Visible width like pi-tui measures it: wide (CJK) characters count 2.
+const visibleWidth = (line: string) => [...line].reduce((n, ch) => n + ((ch.codePointAt(0) ?? 0) >= 0x3000 ? 2 : 1), 0);
+import gate from "${repo_root}/extensions/permission-gate.ts";
+let handler: any;
+gate({ on(event: string, fn: any) { if (event === "tool_call") handler = fn; } } as never);
+let prompts = 0;
+let lastComponent: any;
+const ctx: any = {
+  mode: "tui", hasUI: true,
+  ui: {
+    custom: (factory: any) => new Promise((resolve: any) => {
+      prompts++;
+      const component = factory({ requestRender() {} }, { fg: (_c: string, text: string) => text }, {}, resolve);
+      lastComponent = component;
+      component.handleInput("s");
+    }),
+    input: async () => undefined,
+    editor: async () => undefined,
+    select: async () => undefined,
+  },
+};
+const run = async (command: string) => {
+  const before = prompts;
+  const result = await handler({ toolName: "bash", input: { command }, toolCallId: \`t\${prompts}-\${command.length}\` }, ctx);
+  return { prompted: prompts > before, blocked: !!result?.block };
+};
+let bad = 0;
+const expect = async (command: string, prompted: boolean) => {
+  const got = await run(command);
+  if (got.prompted !== prompted || got.blocked) { bad++; console.error(\`session probe: \${JSON.stringify(command)} prompted=\${got.prompted} blocked=\${got.blocked}, expected prompted=\${prompted}\`); }
+};
+await expect("ssh gravyty@minipc-linux 'echo hi' 2>&1", true);
+await expect("ssh tjsp@minipc-linux 'echo hi' 2>&1", false);
+await expect("hostname", true);
+await expect("hostname", false);
+await expect("git", true);
+await expect("git", false);
+await expect("git push origin main", true);
+await expect("git-extra", true);
+await expect("for a in x y; do wget \$a; done", true);
+await expect("for b in p q; do wget \$b; done 2>&1", false);
+await expect("some-new-command-xyz arg", true);
+await expect("some-new-command-xyz other", false);
+await expect("longline-probe-cmd " + "x".repeat(200), true);
+for (const line of lastComponent.render(40)) {
+  if (visibleWidth(line) > 40) {
+    bad++;
+    console.error("session probe: prompt line exceeds render width (" + visibleWidth(line) + " > 40): " + line.slice(0, 60));
+  }
+}
+await expect("widechar-probe-cmd " + "界".repeat(100), true);
+for (const line of lastComponent.render(40)) {
+  if (visibleWidth(line) > 40) {
+    bad++;
+    console.error("session probe: wide-char prompt line exceeds render width (" + visibleWidth(line) + " > 40): " + line.slice(0, 60));
+  }
+}
+process.exit(bad ? 1 : 0);
+EOF
+PI_CODING_AGENT_DIR="${work}/gate-session" "${jiti}" "${work}/gate-session-probe.ts" || fail "a session approval did not cover the next matching command (or a new command was not asked about)"
+
 if ((failures > 0)); then
   exit 1
 fi
-echo "OK: new account, second start, hand-made policy, later edit, former add-on migration, and gate shell-payload probes"
+echo "OK: new account, second start, hand-made policy, later edit, former add-on migration, gate shell-payload probes, and session-approval probes"

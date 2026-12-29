@@ -43,7 +43,15 @@ or denies before tool calls, MCP calls from `codemode` included. The default
 is ask: a command or tool no rule matches prompts. A prompt offers four
 choices — yes once (`y`), yes for the suggested patterns for this session
 (`s`), no (`n`), and no with a reason (`r`, returned to the agent) — one
-press each. It reads its policy from
+press each. Session answers are memory only: they are never written to
+the policy files and are forgotten when the session ends; to allow
+something permanently, add a rule to `local.json` as below. The `s`
+patterns open in an editor first, prefilled with the suggestions, so the
+grant can be narrowed or widened for this session; cancelling keeps the
+suggestions. The prompt lists every unit of the call with its verdict
+(`?` asks, `+` already allowed), and wraps every line to the terminal
+width — Pi crashes outright on a rendered line wider than the terminal,
+which a long "yes for this session" pattern list used to produce. It reads its policy from
 `~/.pi/agent/extensions/permission-gate/config.json`; on first start it adopts
 any `local.json` left by the former third-party add-on, minus a rule that
 asked before every commit.
@@ -77,9 +85,12 @@ shipped policy:
 
 `scripts/permission-probes.tsv` lists commands with the decision the policy
 must give, and `scripts/check-package.sh` checks each one. Bash commands are
-split into units and normalized before matching (leading assignments and
-wrappers and `git` global options are stripped; command substitutions are
-judged too), so `git -C <dir> push`, `timeout 30 git push`, and
+read with a shell parser (`unbash`), so each command the shell would run —
+in chains, pipelines, substitutions, loops and conditionals — is a unit,
+sliced from the source; commands inside substitutions and here-doc bodies
+come from a scanner, and a command the parser rejects falls back to a hand
+splitter. Units are normalized before matching (leading assignments and
+wrappers and `git` global options are stripped), so `git -C <dir> push`, `timeout 30 git push`, and
 `echo hi && git push` all ask. A short-option
 cluster of three or more letters, such as `curl -fsSd`, is not matched by the
 write rules.
