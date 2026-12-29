@@ -2,6 +2,24 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.20.0] - 2026-12-29
+
+### Added
+
+- feat(permissions): parse bash with unbash, editable and permanent grants
+
+### Fixed
+
+- fix(permission-gate): judge non-Command words and exact bare session grants
+- fix(permissions): wrap prompt lines with wrapTextWithAnsi
+- fix(permissions): wrap prompt lines to the terminal width
+- fix(permissions): session answers stay in memory only
+- fix(permissions): do not split redirections into phantom commands
+
+### Changed
+
+- swarm: launch workers via lean @pi-plugins/subagent, drop pi-subagents
+
 ## [v0.19.0] - 2026-12-29
 
 ### Added

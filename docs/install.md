@@ -88,10 +88,10 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
 1. Install the package:
 
    ```bash
-   pi install npm:@joaomj/pi-agent-config@0.19.0
+   pi install npm:@joaomj/pi-agent-config@0.20.0
    ```
 
-   The last line reads `Installed npm:@joaomj/pi-agent-config@0.19.0`.
+   The last line reads `Installed npm:@joaomj/pi-agent-config@0.20.0`.
 
 2. Check that every extension loads:
 
