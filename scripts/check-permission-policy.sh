@@ -101,6 +101,29 @@ process.exit(bad ? 1 : 0);
 EOF
 PI_CODING_AGENT_DIR="${work}/gate" "${jiti}" "${work}/gate-probe.ts" || fail "the gate misjudged a shell-payload, here-doc, or relative-path probe"
 
+# An account rule against `-c` shells is the strictest decision and wins
+# over an allowed payload: the payload never overwrites the outer rule.
+strict="${work}/gate-strict/extensions/permission-gate"
+mkdir -p "${strict}"
+jq '.permission.bash["bash -c*"] = "deny" | .permission.bash["bash -O*"] = "deny"' "${shipped}" > "${strict}/config.json"
+cat > "${work}/gate-strict-probe.ts" <<EOF
+import gate from "${repo_root}/extensions/permission-gate.ts";
+gate({ on() {} } as never);
+const service = (globalThis as any)[Symbol.for("@joaomj/pi-agent-config:permission-gate")];
+const cases: [string, string][] = [
+  ["deny", 'bash -c "echo hi"'],
+  ["deny", 'bash -O extglob -c "echo hi"'],
+  ["allow", "bash scripts/run.sh"],
+];
+let bad = 0;
+for (const [expected, command] of cases) {
+  const got = service.checkPermission("bash", command).state;
+  if (got !== expected) { bad++; console.error(\`gate strict probe: expected \${expected}, got \${got}: \${JSON.stringify(command)}\`); }
+}
+process.exit(bad ? 1 : 0);
+EOF
+PI_CODING_AGENT_DIR="${work}/gate-strict" "${jiti}" "${work}/gate-strict-probe.ts" || fail "an outer deny rule for -c shells was overwritten by an allowed payload"
+
 if ((failures > 0)); then
   exit 1
 fi

@@ -78,3 +78,15 @@ deny	cat .aws/credentials
 ask	cat .ssh/config
 deny	cat .gnupg/private-keys-v1.d/x
 deny	cat .docker/config.json
+deny	bash -O extglob -c "gh auth token"
+deny	bash --rcfile /dev/null -c "gh auth token"
+deny	bash -c 'git add .' --
+ask	bash -o pipefail -c "git push"
+ask	awk 'BEGIN{print "x" | "git push"}'
+ask	awk 'BEGIN{"id" | getline x; print x}'
+ask	awk -f script.awk f.txt
+ask	sed 's|.*|id|e' f.txt
+ask	sed 's/a/b/eg' f.txt
+ask	sed -f evil.sed f.txt
+deny	cat <(echo $(echo $(gh auth token)))
+allow	echo $((1+2))
