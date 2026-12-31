@@ -6,11 +6,14 @@
  *
  * - The shipped policy (`permissions/permission-gate.json`, merged over the
  *   account's `local.json` by `permission-policy.ts` into `config.json`)
- *   decides by last matching pattern per surface. The default is **ask**:
- *   a surface or command no rule matches prompts. Broad allow rules sit
- *   early in the shipped bash rules, denies and asks after them, and narrow
+ *   decides by last matching pattern per surface. The default is **allow**:
+ *   a surface or command no rule matches runs without a prompt. The shipped
+ *   bash rules therefore list only the exceptions: denies for destructive
+ *   or credential-exposing actions, asks for actions others can see (push,
+ *   merge, PR and issue writes, cloud changes) and for installs (package
+ *   managers, a shell fed from stdin such as `curl ... | sh`), and narrow
  *   allow exceptions last, so e.g. commits are silent while `git add -A`
- *   is denied and `chmod +x` is allowed but other `chmod` asks.
+ *   is denied and `chmod +x` is allowed but other `chmod` is denied.
  * - Bash commands are read with a real shell parser (`unbash`, the same
  *   approach pi-guard uses): every command the shell would run — in
  *   chains, pipelines, substitutions, loops and conditionals — is a unit,
@@ -142,13 +145,13 @@ function ruleState(rule: Rule, pattern: string): GateCheck {
     : { state: rule.action, matchedPattern: pattern, reason: rule.reason };
 }
 
-/** Last matching pattern in a rule map wins; no match is the default: ask. */
+/** Last matching pattern in a rule map wins; no match is the default: allow. */
 function matchMap(rules: Rules | undefined, values: string[]): GateCheck {
   let found: GateCheck | undefined;
   for (const [pattern, rule] of Object.entries(rules ?? {})) {
     if (values.some((value) => glob(pattern).test(value))) found = ruleState(rule, pattern);
   }
-  return found ?? { state: "ask", matchedPattern: "*" };
+  return found ?? { state: "allow", matchedPattern: "*" };
 }
 
 /** A surface entry as a rule map, unless it is one bare rule for the whole surface. */
@@ -177,7 +180,7 @@ function matchSurface(policy: Policy, surface: string, value: string): GateCheck
   const starMap = asMap(star);
   if (starMap) return matchMap(starMap, [value]);
   if (star) return ruleState(star as Rule, "*");
-  return { state: "ask", matchedPattern: "*" };
+  return { state: "allow", matchedPattern: "*" };
 }
 
 /** Expand a leading `~/` or `~` for path matching, keeping the raw form too. */

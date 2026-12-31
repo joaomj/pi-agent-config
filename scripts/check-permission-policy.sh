@@ -90,14 +90,14 @@ const cases: [string, string][] = [
   ["deny", 'bash -c "gh auth token"'],
   ["deny", "cat <(gh auth token)"],
   ["deny", "cat .aws/credentials"],
-  ["ask", "cat .ssh/config"],
+  ["deny", "cat .ssh/config"],
   ["deny", "{ cat; } < ~/.aws/credentials"],
   ["deny", "( cat ) < .aws/credentials"],
   ["deny", 'for f in ~/.aws/credentials; do cat "\$f"; done'],
   ["deny", "{ echo data; } > .env"],
   ["deny", "{ echo hi; } > /dev/tcp/169.254.169.254/80"],
-  ["ask", "case ~/.ssh/config in *) echo ok ;; esac"],
-  ["ask", "[[ -f ~/.ssh/config ]] && echo ok"],
+  ["deny", "case ~/.ssh/config in *) echo ok ;; esac"],
+  ["deny", "[[ -f ~/.ssh/config ]] && echo ok"],
 ];
 let bad = 0;
 for (const [expected, command] of cases) {
@@ -166,32 +166,31 @@ const expect = async (command: string, prompted: boolean) => {
   const got = await run(command);
   if (got.prompted !== prompted || got.blocked) { bad++; console.error(\`session probe: \${JSON.stringify(command)} prompted=\${got.prompted} blocked=\${got.blocked}, expected prompted=\${prompted}\`); }
 };
-await expect("ssh gravyty@minipc-linux 'echo hi' 2>&1", true);
-await expect("ssh tjsp@minipc-linux 'echo hi' 2>&1", false);
-await expect("hostname", true);
-await expect("hostname", false);
-await expect("git", true);
-await expect("git", false);
-await expect("git push origin main", true);
-await expect("git-extra", true);
+// The default is allow, so session probes drive commands the shipped
+// policy still asks about (installs and pushes), each under a distinct
+// prefix so an earlier grant cannot cover a later prompt.
+await expect("npm install left-pad 2>&1", true);
+await expect("npm install is-odd", false);
+await expect("sh", true);
+await expect("sh", false);
 await expect("for a in x y; do wget \$a; done", true);
 await expect("for b in p q; do wget \$b; done 2>&1", false);
-await expect("some-new-command-xyz arg", true);
-await expect("some-new-command-xyz other", false);
-await expect("longline-probe-cmd " + "x".repeat(200), true);
+await expect("pnpm install " + "x".repeat(200), true);
 for (const line of lastComponent.render(40)) {
   if (visibleWidth(line) > 40) {
     bad++;
     console.error("session probe: prompt line exceeds render width (" + visibleWidth(line) + " > 40): " + line.slice(0, 60));
   }
 }
-await expect("widechar-probe-cmd " + "界".repeat(100), true);
+await expect("yarn install " + "界".repeat(100), true);
 for (const line of lastComponent.render(40)) {
   if (visibleWidth(line) > 40) {
     bad++;
     console.error("session probe: wide-char prompt line exceeds render width (" + visibleWidth(line) + " > 40): " + line.slice(0, 60));
   }
 }
+await expect("git push origin main", true);
+await expect("git push upstream dev", false);
 process.exit(bad ? 1 : 0);
 EOF
 PI_CODING_AGENT_DIR="${work}/gate-session" "${jiti}" "${work}/gate-session-probe.ts" || fail "a session approval did not cover the next matching command (or a new command was not asked about)"

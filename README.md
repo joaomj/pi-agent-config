@@ -49,10 +49,11 @@ My rules, prompt templates, skills, and extensions for the
   directory and keeps a build working until its done check passes, within a
   25-minute budget, and stops repeated failures. See [The pstack workflow](docs/pstack.md).
 - **Permission checks.** The package's own gate
-  ([`permission-gate`](extensions/permission-gate.ts)) asks or denies before
-  tool calls, MCP calls from `codemode` included. It blocks credential reads
-  and asks before pushes, PR and issue writes, and Atlassian and Slack writes;
-  local commits never prompt.
+  ([`permission-gate`](extensions/permission-gate.ts)) allows by default, so
+  most tool calls never prompt, MCP calls from `codemode` included. It denies
+  destructive actions and credential reads, and asks before pushes, merges,
+  installs, PR and issue writes, and Atlassian and Slack writes; local
+  commits never prompt.
 - **Secrets the agent never sees.** With
   [`proton-pass-placeholders`](extensions/proton-pass-placeholders.ts), the
   agent writes `{{pass://Vault/Item/field}}` in a command. The value comes from

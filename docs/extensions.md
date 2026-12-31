@@ -40,7 +40,9 @@ Job logs live under `$XDG_STATE_HOME/pi-detached/`, outside the project.
 
 This package's own [`permission-gate`](../extensions/permission-gate.ts) asks
 or denies before tool calls, MCP calls from `codemode` included. The default
-is ask: a command or tool no rule matches prompts. A prompt offers four
+is allow: a command or tool no rule matches runs without a prompt. Only
+two kinds of action are stopped: destructive or credential-exposing ones
+are denied, and ones others can see or installs are asked about first. A prompt offers four
 choices — yes once (`y`), yes for the suggested patterns for this session
 (`s`), no (`n`), and no with a reason (`r`, returned to the agent) — one
 press each. Session answers are memory only: they are never written to
@@ -61,11 +63,19 @@ and [`permission-policy`](../extensions/permission-policy.ts) writes
 `config.json` from it at every start, so an update brings the new rules. The
 shipped policy:
 
-- denies reads of credentials and `.env` files, and commands that print
-  secrets;
-- asks before pushes, merges, rebases, resets, deletes, installs, PR and issue
-  writes, and cloud changes, also when a git option such as `-C <dir>` comes
-  before the subcommand;
+- denies reads of credentials and `.env` files, commands that print or
+  send out secrets, and commands touching `~/.ssh`, `~/.aws`, or the
+  kubeconfig;
+- denies destructive actions instead of asking: deleting files (`rm`,
+  `dd`, `shred`, `mkfs`), `sudo`, discarding work (`git reset`,
+  `git checkout .`, `git clean`, force-deleting branches, dropping a
+  stash), other permission modes than `chmod +x`, `u+x`, `600`, and `700`,
+  destroying cloud resources (delete and destroy, not creation), and
+  `git filter-branch`;
+- asks before actions others can see — pushes, merges, tags, installs,
+  PR and issue writes, and cloud changes — also when a git option such as
+  `-C <dir>` comes before the subcommand; local history edits such as
+  rebase and cherry-pick run without a prompt;
 - asks before Atlassian writes (Jira, Confluence, Bitbucket) and Slack writes;
   their reads run without a prompt;
 - lets local commits run without a prompt, except a commit naming a
@@ -73,14 +83,16 @@ shipped policy:
   at which files are staged);
 - denies `git add -A`, `--all`, and `.`, with a reason that asks for named
   paths;
-- lets `chmod +x`, `u+x`, `600`, and `700` run, and asks for other modes;
 - lets `gh api` reads run, and asks when a flag such as `-X`, `-f`, `-F`, or
   `--input` makes it a write;
 - lets `curl` reads run, and asks when it sends data, uploads, sets
   credentials or cookies, uses a shell variable, or writes a file outside
   `/tmp`;
 - asks before a shell that reads its script from stdin, such as
-  `curl ... | sh`.
+  `curl ... | sh`. A command that runs other commands the gate cannot
+  see as units (`find -exec`, awk `system(`, sed's `e` command) and an
+  unterminated here-doc still ask, because the gate cannot verify they
+  are neither visible nor destructive.
 
 `scripts/permission-probes.tsv` lists commands with the decision the policy
 must give, and `scripts/check-package.sh` checks each one. Bash commands are
