@@ -5,15 +5,18 @@
  * so worktrees pile up unless something cleans them. This extension watches
  * bash calls for `git worktree add`, records each worktree path (and its
  * repository) in a session entry — so a resumed session restores the list —
- * and on quit offers once to remove them with `git worktree remove --force`.
- * Branches are kept; declining leaves everything in place. Only a quit
- * offers: a reload or session switch must not prompt for a cleanup the
- * resumed session will offer again.
+ * and offers once per session to remove them with
+ * `git worktree remove --force`: at session start for leftovers a resumed
+ * session restored, and when leaving the session (`/new`, `/resume`).
+ * Branches are kept; declining leaves everything in place. It cannot offer
+ * on quit itself: Pi stops its TUI before `session_shutdown`, so a prompt
+ * there would never appear — worktrees left by a quit are offered at the
+ * next session start instead.
  */
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const ENTRY_TYPE = "worktree-cleanup";
 
@@ -85,12 +88,36 @@ export default function (pi: ExtensionAPI) {
   const tracked = new Map<string, Tracked>();
   let offered = false;
 
-  pi.on("session_start", (_event, ctx) => {
+  /** Offer once to remove the tracked worktrees that still exist. */
+  async function offerCleanup(ctx: ExtensionContext): Promise<void> {
+    if (offered) return;
+    const remaining = [...tracked.values()].filter((worktree) => existsSync(worktree.path));
+    if (remaining.length === 0 || !ctx.hasUI) return;
+    offered = true;
+    const list = remaining.map((worktree) => worktree.path).join("\n");
+    if (!(await ctx.ui.confirm("Remove tracked worktrees?", `${list}\nBranches are kept.`))) return;
+    let removed = 0;
+    const failed: string[] = [];
+    for (const worktree of remaining) {
+      const result = await pi.exec("git", ["-C", worktree.repo, "worktree", "remove", "--force", worktree.path]);
+      if (result.code === 0) { removed++; tracked.delete(worktree.path); }
+      else failed.push(worktree.path);
+    }
+    ctx.ui.notify(
+      `Removed ${removed} tracked worktree(s).` +
+        (failed.length ? ` Could not remove: ${failed.join(", ")} (see git worktree list).` : ""),
+      failed.length ? "warning" : "info",
+    );
+  }
+
+  pi.on("session_start", async (_event, ctx) => {
     for (const entry of ctx.sessionManager.getEntries()) {
       if (entry.type !== "custom" || entry.customType !== ENTRY_TYPE) continue;
       const data = entry.data as Partial<Tracked> | undefined;
       if (data?.path && data?.repo) tracked.set(data.path, { path: data.path, repo: data.repo });
     }
+    // Leftovers from earlier sessions (a quit cannot prompt: see the header).
+    await offerCleanup(ctx);
   });
 
   pi.on("tool_call", (event, ctx) => {
@@ -105,24 +132,9 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  pi.on("session_shutdown", async (event, ctx) => {
-    if (event.reason !== "quit" || offered) return;
-    offered = true;
-    const remaining = [...tracked.values()].filter((worktree) => existsSync(worktree.path));
-    if (remaining.length === 0 || !ctx.hasUI) return;
-    const list = remaining.map((worktree) => worktree.path).join("\n");
-    if (!(await ctx.ui.confirm("Remove worktrees created this session?", `${list}\nBranches are kept.`))) return;
-    let removed = 0;
-    const failed: string[] = [];
-    for (const worktree of remaining) {
-      const result = await pi.exec("git", ["-C", worktree.repo, "worktree", "remove", "--force", worktree.path]);
-      if (result.code === 0) removed++;
-      else failed.push(worktree.path);
-    }
-    ctx.ui.notify(
-      `Removed ${removed} worktree(s) created this session.` +
-        (failed.length ? ` Could not remove: ${failed.join(", ")} (see git worktree list).` : ""),
-      failed.length ? "warning" : "info",
-    );
+  // Leaving for another session while the TUI is still up: offer now.
+  // The answer never cancels the switch.
+  pi.on("session_before_switch", async (_event, ctx) => {
+    await offerCleanup(ctx);
   });
 }

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Check extensions/worktree-cleanup.ts against a real git repository: a
-# `git worktree add` bash call is tracked, quitting with "no" keeps the
-# worktree, quitting with "yes" removes it (the branch stays), and a
-# resumed session restores the tracked worktree from its session entries.
+# `git worktree add` bash call is tracked, leaving the session with "no"
+# keeps the worktree, and a resumed session restores the tracked worktree
+# from its session entries and removes it on "yes" (the branch stays).
+# (No quit prompt: Pi stops its TUI before session_shutdown, by design.)
 #
 #   scripts/check-worktree-cleanup.sh
 set -euo pipefail
@@ -64,13 +65,13 @@ const a = makeInstance(entries, false);
 await a.handlers.session_start({}, a.ctx);
 await a.handlers.tool_call({ toolName: "bash", input: { command: \`git -C \${repo} worktree add -b feat/probe \${wt}\` } }, a.ctx);
 check(entries.length === 1, "the worktree add was not recorded as a session entry");
-await a.handlers.session_shutdown({ reason: "quit" }, a.ctx);
-check(existsSync(wt), "declining at quit removed the worktree anyway");
+await a.handlers.session_before_switch({ reason: "new" }, a.ctx);
+check(existsSync(wt), "declining when leaving removed the worktree anyway");
 
-// A resumed session (fresh extension instance) restores tracking from entries.
+// A resumed session (fresh extension instance) restores tracking from entries
+// and offers the cleanup at start, where the UI is live.
 const b = makeInstance(entries, true);
 await b.handlers.session_start({}, b.ctx);
-await b.handlers.session_shutdown({ reason: "quit" }, b.ctx);
 check(!existsSync(wt), "accepting at quit did not remove the worktree");
 const branches = execFileSync("git", ["-C", repo, "branch", "--list", "feat/probe"], { encoding: "utf8" });
 check(branches.includes("feat/probe"), "the branch was deleted along with the worktree");
@@ -79,4 +80,4 @@ check(b.notices.some((n) => n.includes("Removed 1")), "no removal notice was sho
 process.exit(bad ? 1 : 0);
 EOF
 "${jiti}" "${work}/probe.ts" || { printf 'FAIL: worktree-cleanup misbehaved (see above)\n' >&2; exit 1; }
-echo "OK: tracked at add, kept on decline, removed on accept (branch kept), restored after resume"
+echo "OK: tracked at add, kept on decline, restored after resume and removed on accept (branch kept)"

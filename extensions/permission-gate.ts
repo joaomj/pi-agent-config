@@ -922,7 +922,9 @@ function deleteCheck(tokens: string[]): GateCheck | undefined {
   }
   if (targets.length === 0) return undefined;
   const safe = (target: string) => {
-    if (target.includes("$") || target.includes("`")) return false;
+    // Braces expand (`/{worktree,etc}` names two targets, one outside every
+    // safe prefix); `$`/backticks expand to an unknowable path.
+    if (target.includes("$") || target.includes("`") || target.includes("{") || target.includes("}")) return false;
     const segments = target.split("/");
     // A `..` climbing out of a named segment (`/tmp/../etc`) leaves the
     // prefix it appears to be under; leading `../` steps stay relative.
@@ -976,9 +978,12 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
     // `eval` runs its joined arguments as shell code, like a shell's `-c` payload.
     const evalPayload = rawTokens[0] === "eval" && rawTokens.length > 1 ? rawTokens.slice(1).join(" ") : undefined;
     // Deletes are judged by target (see deleteCheck); an unknown wrapper
-    // around one still fails closed to ask in the chain below.
+    // around one still fails closed to ask in the chain below. A delete
+    // verdict only replaces the generic `rm *` rule (or a default allow):
+    // a specific rule that matched — e.g. a personal `rm /tmp/*` deny — wins.
     const deletion = deleteCheck(tokens);
-    if (deletion) unit.check = deletion;
+    if (deletion?.state === "deny" || (deletion && (unit.check.matchedPattern === `${tokens[0]} *` || unit.check.matchedPattern === "*")))
+      unit.check = deletion;
     if (evalPayload !== undefined) {
       const payloadCheck = bashUnits(policy, evalPayload).overall;
       const rank = { allow: 0, ask: 1, deny: 2 } as const;

@@ -134,6 +134,8 @@ deny	rm -rf /tmp/x ~/projects/real-repo
 deny	rm -rf ~/projects/real-repo /tmp/x
 deny	rm -rf $HOME/projects/real-repo
 deny	rm -rf /tmp/../etc/x
+deny	rm -rf /{worktree,etc}
+deny	rm -rf /tmp/{x,../y}
 deny	env gh auth token
 deny	env printenv
 allow	env rm -rf /tmp/x

@@ -127,9 +127,11 @@ tools with Jira, Confluence, or Bitbucket in their names ask.
 
 Coding work runs in a fresh worktree off the remote default branch (see
 the shared rules), and [`worktree-cleanup`](../extensions/worktree-cleanup.ts)
-remembers worktrees this session created: on quit it offers once to
-delete them (branches are kept), so temporary worktrees do not pile up.
-Declining leaves them in place.
+remembers worktrees a session created: it offers once per session to
+delete them — at session start for leftovers a resumed session restored,
+or when leaving the session (a quit itself cannot prompt; the terminal
+UI is already stopped by then). Branches are kept, and declining leaves
+them in place.
 
 Known gap: an option between `git commit` and its message, such as `--author`
 or `--no-gpg-sign`, is not matched by any rule. The global `commit.gpgsign`
