@@ -51,7 +51,8 @@
       "node_modules/@ff-labs/pi-fff/src/index.ts",
       "node_modules/@pi-plugins/subagent/dist/index.mjs",
       "extensions/detached-promotion.ts",
-      "extensions/fast-compaction.ts"
+      "extensions/fast-compaction.ts",
+      "extensions/worktree-cleanup.ts"
     ]
   },
   "devDependencies": {

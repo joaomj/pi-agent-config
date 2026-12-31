@@ -17,7 +17,14 @@ conventions > this file > skills.
    an unexpected error or turn it into empty data or success.
 5. **Test behavior, not implementation.** A test fails when the behavior
    breaks and passes when only internals change.
-6. **Never block on the human.** Proceed on reversible work and present the
+6. **Code in a fresh worktree.** When coding, fetch the remote and work
+   in a new git worktree made from the remote default branch of the
+   repository being changed — not in whatever checkout or branch the
+   session happened to start in. Read-only questions and edits the user
+   explicitly placed in a checkout are exempt; a session already inside
+   its worktree stays there. Temporary worktrees are cleaned up at
+   quit (the package offers), so creating one is cheap.
+7. **Never block on the human.** Proceed on reversible work and present the
    result. Ask only for calls the user alone can make: a product choice, an
    approval, an irreversible or remote action, or a fact or access you lack.
    Number the calls so one reply can answer several (`1 yes, 2 B`): give each

@@ -48,5 +48,7 @@ jobs:
         run: shellcheck --severity=error scripts/*.sh evals/run.sh evals/tasks/*/setup.sh evals/tasks/*/check.sh ci/ai-review/*.sh
       - name: Permission policy config checks
         run: scripts/check-permission-policy.sh
+      - name: Worktree cleanup checks
+        run: scripts/check-worktree-cleanup.sh
       - name: Eval tasks fail on their seeds
         run: evals/run.sh --list

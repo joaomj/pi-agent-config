@@ -142,6 +142,7 @@ import gate from "${repo_root}/extensions/permission-gate.ts";
 let handler: any;
 gate({ on(event: string, fn: any) { if (event === "tool_call") handler = fn; } } as never);
 let prompts = 0;
+let answerKey = "s";
 let lastComponent: any;
 const ctx: any = {
   mode: "tui", hasUI: true,
@@ -150,7 +151,7 @@ const ctx: any = {
       prompts++;
       const component = factory({ requestRender() {} }, { fg: (_c: string, text: string) => text }, {}, resolve);
       lastComponent = component;
-      component.handleInput("s");
+      component.handleInput(answerKey);
     }),
     input: async () => undefined,
     select: async () => undefined,
@@ -191,6 +192,15 @@ for (const line of lastComponent.render(40)) {
 }
 await expect("git push origin main", true);
 await expect("git push upstream dev", false);
+// Yolo: answering \`a\` once allows every later ask in the session, but a
+// deny (deleting outside /tmp and worktrees) still blocks, unprompted.
+answerKey = "a";
+await expect("gh pr create --title x", true);
+await expect("npm install never-asked", false);
+const rmOutside = await run("rm -rf ~/projects/real-repo");
+if (rmOutside.prompted || !rmOutside.blocked) { bad++; console.error("session probe: yolo let a destructive rm through (prompted=" + rmOutside.prompted + ", blocked=" + rmOutside.blocked + ")"); }
+const secret = await run("echo \$MY_TOKEN");
+if (secret.prompted || !secret.blocked) { bad++; console.error("session probe: yolo let a credential print through (prompted=" + secret.prompted + ", blocked=" + secret.blocked + ")"); }
 process.exit(bad ? 1 : 0);
 EOF
 PI_CODING_AGENT_DIR="${work}/gate-session" "${jiti}" "${work}/gate-session-probe.ts" || fail "a session approval did not cover the next matching command (or a new command was not asked about)"
