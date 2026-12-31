@@ -95,6 +95,18 @@ expect("worktree:true in trusted repo root with .pi",
   callRepo({ agent: "swarm-worker", task: "t", cwd: join(trustedRepo, "sub"), worktree: true }), false);
 expect("worktree:true in clean untrusted repo without .pi",
   callRepo({ agent: "swarm-worker", task: "t", cwd: join(cleanRepo, "sub"), worktree: true }), false);
+// Mixed parallel tasks: a safe first task must not mask a later swarm task
+// aimed at an untrusted directory (per-task pairing, not first-task-only).
+expect("mixed parallel tasks: safe then untrusted cwd",
+  call(join(root, "trustedbase"), true, { tasks: [
+    { agent: "swarm-worker", task: "a", cwd: join(root, "plain") },
+    { agent: "swarm-synthesizer", task: "b", cwd: join(root, "ext") },
+  ] }), true);
+expect("mixed worktree tasks: safe then untrusted repo subdir",
+  callRepo({ tasks: [
+    { agent: "swarm-worker", task: "a", cwd: trustedRepo },
+    { agent: "swarm-synthesizer", task: "b", cwd: join(untrustedRepo, "sub"), worktree: true },
+  ] }), true);
 process.exit(process.exitCode ?? 0);
 EOF
 "${jiti}" "${work}/probe.ts" || { echo "FAIL: subagent-trust-guard misjudged a launch (see above)" >&2; exit 1; }

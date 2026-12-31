@@ -4,9 +4,8 @@
 # extension fails, the shared rules reach the model request exactly once, and
 # a bash call with a long `timeout` still passes the permission check.
 #
-# With --release it also checks the release-only items: the shipped bash
-# policy decides each row of scripts/permission-probes.tsv as expected, the
-# user-browser skill runs the pinned browse CLI, a second package entry and
+# With --release it also checks the release-only items: the user-browser
+# skill runs the pinned browse CLI, a second package entry and
 # a project-scoped separate pi-subagents entry trip the duplicate guard, no
 # shipped skill has unparseable frontmatter, the npm tarball contains the
 # root files extensions read at runtime at startup (AGENTS.md for
@@ -105,28 +104,6 @@ server_pid=$!
 for _ in $(seq 50); do [[ -s "${work}/port" ]] && break; sleep 0.1; done
 [[ -s "${work}/port" ]] || die "the recording server did not start"
 
-# The probe asks the gate's published checkPermission to decide each row
-# of the shipped policy, exactly as the gate itself decides.
-git -C "${repo_root}" show "${commit}:scripts/permission-probes.tsv" > "${work}/probes.tsv"
-cat > "${work}/probe.ts" <<EOF
-import { readFileSync, writeFileSync } from "node:fs";
-export default function (pi: any) {
-  let done = false;
-  pi.on("tool_call", async (_event: any, _ctx: any) => {
-    if (done) return;
-    done = true;
-    const service = (globalThis as any)[Symbol.for("@joaomj/pi-agent-config:permission-gate")];
-    const rows = readFileSync("${work}/probes.tsv", "utf8").split("\\n").filter((l) => l && !l.startsWith("#"));
-    const out = rows.map((row) => {
-      const [expected, command] = row.split("\\t");
-      const result = service?.checkPermission("bash", command);
-      return [expected, result?.state ?? "no-service", command, result?.matchedPattern ?? ""].join("\\t");
-    });
-    writeFileSync("${work}/probes.out", out.join("\\n") + "\\n");
-  });
-}
-EOF
-
 cat > "${work}/provider.ts" <<EOF
 export default function (pi: any) {
   pi.registerProvider("check", {
@@ -138,15 +115,10 @@ export default function (pi: any) {
 EOF
 
 note "Starting Pi with the package"
-(cd "${work}" && pi --no-session -e "${work}/provider.ts" -e "${work}/probe.ts" --model check/m -p "hi") > "${work}/run.log" 2>&1 || true
+(cd "${work}" && pi --no-session -e "${work}/provider.ts" --model check/m -p "hi") > "${work}/run.log" 2>&1 || true
 [[ -s "${work}/request.json" ]] || { cat "${work}/run.log" >&2; die "Pi sent no model request"; }
 [[ -e "${work}/canary" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load permission-gate before foreground-limit in package.json"
 
-if (( FULL )); then
-[[ -s "${work}/probes.out" ]] || die "the permission probes did not run"
-awk -F'\t' '$1 != $2 { bad = 1; printf "permission probe: expected %s, got %s (rule %s): %s\n", $1, $2, $4, $3 > "/dev/stderr" } END { exit bad }' "${work}/probes.out" \
-  || die "the shipped bash policy decided a probe in scripts/permission-probes.tsv differently"
-fi
 
 installed="$(dirname "$(find "${PI_CODING_AGENT_DIR}" -path '*/pi-agent-config/package.json' -not -path '*/node_modules/*' | head -n 1)")"
 node -e '
@@ -418,5 +390,5 @@ if (!search.value.items.some((item) => item.relativePath.endsWith("needle.txt"))
 }
 console.log("OK (release): bundled search code loads its native library from the copies installed next to the npm-installed copy (foreign-packed tarball simulation)");
 EOF
-  echo "OK (release): permission probes match, pinned browse CLI runs, duplicate-guard names the entries to remove, skill frontmatter parses, npm tarball contains runtime-read files"
+  echo "OK (release): pinned browse CLI runs, duplicate-guard names the entries to remove, skill frontmatter parses, npm tarball contains runtime-read files"
 fi

@@ -6,8 +6,10 @@
 scratch Pi directory with `pi install git:...`. It checks that every bundled
 tool registers, that no extension fails to load, and that the shared rules
 reach the model request once. `--release` (used by `release.sh`) also runs
-the permission probes, the pinned browse-version check, the duplicate-guard
-check, and skill-frontmatter validation. It does not read or change your own
+the pinned browse-version check, the duplicate-guard check, and
+skill-frontmatter validation. The permission probes run in PR CI through
+`scripts/check-permission-policy.sh`, alongside
+`scripts/check-subagent-trust-guard.sh`. It does not read or change your own
 Pi configuration.
 
 Run it after any change to `package.json` or `extensions/`.

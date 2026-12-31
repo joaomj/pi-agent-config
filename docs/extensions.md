@@ -95,7 +95,7 @@ shipped policy:
   are neither visible nor destructive.
 
 `scripts/permission-probes.tsv` lists commands with the decision the policy
-must give, and `scripts/check-package.sh` checks each one. Bash commands are
+must give, and `scripts/check-permission-policy.sh` checks each one in PR CI. Bash commands are
 read with a shell parser (`unbash`), so each command the shell would run —
 in chains, pipelines, substitutions, loops and conditionals — is a unit,
 sliced from the source; commands inside substitutions and here-doc bodies

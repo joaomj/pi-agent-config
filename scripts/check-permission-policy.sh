@@ -72,76 +72,28 @@ start "${mig}"
 jq -e '.permission.bash["my-router *"] == "deny"' "${mig}/extensions/permission-gate/local.json" > /dev/null || fail "the former add-on's local rule was not adopted"
 [[ "$(jq -c '.permission.bash["git commit*"] // "absent"' "${mig}/extensions/permission-gate/local.json")" == '"absent"' ]] || fail "migration kept the commit-asking rule"
 
-# The gate judges what a shell or interpreter would actually run, not just
-# the outer command name: a `-c` payload is judged on its own, a quoted
-# `<<EOF` starts no here-doc (so the next line is a real command), an
-# unterminated here-doc fails closed, and a bare relative credential path
-# is judged like the absolute path it names. Cases that need several
-# lines cannot live in permission-probes.tsv.
+# The gate judges what a shell or interpreter would actually run. Every
+# single-line probe in scripts/permission-probes.tsv (including rows that
+# force the fallback splitter) runs here through checkPermission on every
+# PR; multi-line here-doc cases that cannot live in TSV run beside them.
 cat > "${work}/gate-probe.ts" <<EOF
+import { readFileSync } from "node:fs";
 import gate from "${repo_root}/extensions/permission-gate.ts";
 gate({ on() {} } as never);
 const service = (globalThis as any)[Symbol.for("@joaomj/pi-agent-config:permission-gate")];
+// Single-line policy probes live in permission-probes.tsv and run below.
+// Only cases TSV cannot express (multi-line shell text) sit inline here.
 const cases: [string, string][] = [
-  ["deny", 'echo "cat <<EOF"\ngh auth token'],
+  ["deny", "echo \"cat <<EOF\"\ngh auth token"],
   ["deny", "echo 'x <<EOF'\nprintenv"],
   ["allow", "cat <<EOF\nhi there\nEOF"],
   ["ask", "cat <<EOF\nhi there"],
-  ["deny", 'bash -c "gh auth token"'],
-  ["deny", "cat <(gh auth token)"],
-  ["deny", "cat .aws/credentials"],
-  ["deny", "cat .ssh/config"],
-  ["deny", "{ cat; } < ~/.aws/credentials"],
-  ["deny", "( cat ) < .aws/credentials"],
-  ["deny", 'for f in ~/.aws/credentials; do cat "\$f"; done'],
-  ["deny", "{ echo data; } > .env"],
-  ["deny", "{ echo hi; } > /dev/tcp/169.254.169.254/80"],
-  ["deny", "case ~/.ssh/config in *) echo ok ;; esac"],
-  ["deny", "[[ -f ~/.ssh/config ]] && echo ok"],
-  ["deny", "env gh auth token"],
-  ["deny", "env printenv"],
-  ["deny", "env rm -rf /tmp/x"],
-  ["ask", 'FOO="a b" git push origin main'],
-  ["ask", "env -i FOO=bar git push"],
-  ["ask", "exec git push origin main"],
-  ["ask", "nohup git push origin main"],
-  ["ask", 'git -c alias.p="!gh auth token" p'],
-  ["deny", "eval 'gh auth token'"],
-  ["allow", "eval 'echo hi'"],
-  ["ask", "xargs rm -rf < filelist"],
-  ["deny", "kubectl -n prod delete pod api"],
-  ["deny", "helm -n prod uninstall release"],
-  ["deny", "terraform -chdir=prod destroy"],
-  ["ask", "gh -R acme/widgets pr create --title x"],
-  ["ask", "gh --repo acme/widgets api -X POST /repos/x"],
-  ["deny", "git checkout -f main"],
-  ["deny", "helm delete my-release"],
-  ["deny", "aws s3 rm s3://bucket/file"],
-  ["ask", "npm i left-pad"],
-  ["ask", "pnpm i left-pad"],
-  ["ask", "yarn"],
-  ["ask", "bun install left-pad"],
-  ["ask", "python3 -m pip install requests"],
-  ["deny", "timeout --foreground 1 gh auth token"],
-  ["deny", "timeout --preserve-status 1 rm -rf /tmp/x"],
-  ["ask", "timeout --verbose 1 git push origin main"],
-  ["deny", 'env -S "gh auth token"'],
-  ["deny", 'env --split-string "gh auth token"'],
-  ["deny", "env -C /tmp gh auth token"],
-  ["ask", "nice -n5 git push origin main"],
-  ["deny", "kubectl --cache-dir /tmp delete pod api"],
-  ["deny", "helm --burst-limit 10 uninstall release"],
-  ["deny", "aws --ca-bundle /tmp/ca s3 rb s3://bucket"],
-  ["ask", "kubectl --unknownflag value delete pod api"],
-  ["deny", 'env -S "-i" gh auth token'],
-  ["deny", 'env --split-string "-C /tmp" gh auth token'],
-  ["deny", "env -S '' gh auth token"],
-  ["deny", "/usr/bin/env gh auth token"],
-  ["ask", "/usr/bin/env git push origin main"],
-  ["ask", "env find . -exec rm {} +"],
-  ["deny", "aws s3 --region us-east-1 rm s3://bucket/key"],
-  ["ask", "env kubectl --unknownflag value delete pod api"],
 ];
+for (const row of readFileSync("${repo_root}/scripts/permission-probes.tsv", "utf8").split("\n")) {
+  if (!row || row.startsWith("#")) continue;
+  const tab = row.indexOf("\t");
+  cases.push([row.slice(0, tab), row.slice(tab + 1)]);
+}
 let bad = 0;
 for (const [expected, command] of cases) {
   const got = service.checkPermission("bash", command).state;
@@ -272,4 +224,4 @@ PI_CODING_AGENT_DIR="${work}/gate-session" "${jiti}" "${work}/gate-session-probe
 if ((failures > 0)); then
   exit 1
 fi
-echo "OK: new account, second start, hand-made policy, later edit, former add-on migration, gate shell-payload probes, and session-approval probes"
+echo "OK: new account, second start, hand-made policy, later edit, former add-on migration, shipped bash/MCP policy probes, and session-approval probes"

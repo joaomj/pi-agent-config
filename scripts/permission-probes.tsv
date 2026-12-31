@@ -1,5 +1,5 @@
-# Expected decisions of the shipped bash policy. scripts/check-package.sh
-# checks each row through pi-permission-system's checkPermission.
+# Expected decisions of the shipped bash policy. scripts/check-permission-policy.sh
+# checks each row through the gate's published checkPermission on every PR (CI).
 # decision	command
 deny	git add -A
 deny	git add --all
@@ -182,3 +182,8 @@ ask	env kubectl --unknownflag value delete pod api
 ask	setsid rm -rf /tmp/x
 ask	flock /tmp/lock rm -rf /tmp/x
 ask	watch -n1 ls
+deny	aws s3 rm s3://bucket/file
+deny	env -S '' gh auth token
+deny	env -S "-i" gh auth token; )
+deny	/usr/bin/env rm -rf /tmp/x; for
+ask	nice -n5 git push origin main; done
