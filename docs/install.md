@@ -64,18 +64,17 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    and `~/.pi/agent/extensions/startup-time.ts.disabled` if they exist; none
    is shipped any more, and the last one is not even loaded. (The permission
    policy is not the same protection as `plan-file-guard.ts` — see
-   [Fast compaction](extensions.md#fast-compaction).) Also remove every
-   separate entry that registers the `subagent` tool if `pi list` shows
-   one, under either User packages or Project packages:
-   `npm:@pi-plugins/subagent` (bundled now, so a separate copy registers
-   the same tool twice) and the older `npm:pi-subagents` (no longer used,
-   but still registers `subagent`). `pi update --extensions` will not
-   remove either separate entry, so Pi would not start after updating.
-   The plain form removes the user entry; for a project entry also run
-   the `-l` form (`pi remove -l npm:@pi-plugins/subagent`). Then check
-   `pi list` shows none of them left before updating. (If one is still
-   listed at startup, the package's duplicate guard stops Pi naming the
-   entry and this removal command instead of Pi's tool-conflict error.)
+   [Fast compaction](extensions.md#fast-compaction).) Also remove
+   `npm:@pi-plugins/subagent`, `npm:pi-lean-sub`, or `npm:pi-subagents` if
+   `pi list` shows any of them as a separate entry, under either User
+   packages or Project packages: this package bundles `pi-lean-sub`, and
+   `pi update --extensions` will not remove a separate copy, so two
+   registrations of the `subagent` tool would stop Pi from starting. The
+   plain form removes the user entry; for a project entry also run the
+   matching `pi remove -l <source>`, then check `pi list` shows none
+   left before updating. (If one is still listed at startup, the
+   package's duplicate guard stops Pi naming the entry and this removal
+   command instead of Pi's tool-conflict error.)
 
 2. Update, then restart Pi:
 
@@ -84,7 +83,7 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    ```
 
    Before updating, `pi list` shows no `pi-cached-compaction` and no
-   separate `subagent` package (`@pi-plugins/subagent` or
+   separate `subagent` package (`@pi-plugins/subagent`, `pi-lean-sub`, or
    `pi-subagents`) in either list.
 
 ## New install
@@ -170,13 +169,13 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    policy is not the same protection — see
    [Fast compaction](extensions.md#fast-compaction)).
 
-   Remove `npm:@pi-plugins/subagent` if `pi list` shows it as a separate
+   Remove `npm:@pi-plugins/subagent`, `npm:pi-lean-sub`, or
+   `npm:pi-subagents` if `pi list` shows any of them as a separate
    entry, under either User packages or Project packages: this package
-   bundles it now, and two copies register the same `subagent` tool. The
-   plain `pi remove` form removes the user entry; for a project entry use
-   `pi remove -l npm:@pi-plugins/subagent` instead, and check `pi list`
-   shows none left. (The older `npm:pi-subagents` is no longer used by
-   `/swarm`; remove it if listed.)
+   bundles `pi-lean-sub` now, and two registrations of the `subagent`
+   tool stop Pi from starting. The plain `pi remove` form removes the
+   user entry; for a project entry use `pi remove -l <source>` instead,
+   and check `pi list` shows none left.
    This package now ships its own permission gate and no longer bundles
    `@gotgenes/pi-permission-system`; a separate entry for the old add-on
    would gate every tool call twice, so remove it as listed above if it is

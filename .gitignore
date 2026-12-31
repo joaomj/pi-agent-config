@@ -83,6 +83,7 @@ versions.lock
 !/extensions/detached-promotion.ts
 !/extensions/detached-runner.mjs
 !/extensions/fast-compaction.ts
+!/extensions/subagent-trust-guard.ts
 /telemetry.json.example
 /.env.example
 /scripts/sync.mjs

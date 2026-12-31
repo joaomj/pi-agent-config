@@ -256,7 +256,7 @@ const system = request.messages.filter((m) => m.role === "system" || m.role === 
 const tools = (request.tools ?? []).map((t) => t.function?.name ?? t.name);
 const rule = readFileSync(rulesPath, "utf8").split("\n").find((line) => line.startsWith("1. **"));
 const failures = [];
-for (const tool of ["bash", "job_output", "job_tasks", "job_kill", "fffind", "ffgrep", "codemode_kill"]) {
+for (const tool of ["bash", "job_output", "job_tasks", "job_kill", "fffind", "ffgrep", "codemode_kill", "subagent", "subagent_manage"]) {
   if (!tools.includes(tool)) failures.push(`tool ${tool} is missing`);
 }
 for (const line of log.split("\n")) {
