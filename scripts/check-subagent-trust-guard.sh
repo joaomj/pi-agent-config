@@ -50,6 +50,18 @@ mkdirSync(join(root, "plain"), { recursive: true });
 expect("untrusted plain project", call(join(root, "plain"), false, { agent: "swarm-worker", task: "t" }), false);
 // A non-swarm agent in the untrusted extensions project: untouched.
 expect("non-swarm agent", call(join(root, "ext"), false, { agent: "reviewer", task: "t" }), false);
+// A trusted parent launching into another directory: the child's own
+// .pi/extensions/settings are what matter, not the parent's trust.
+mkdirSync(join(root, "trustedbase"), { recursive: true });
+expect("trusted parent, top-level cwd to untrusted extensions", call(join(root, "trustedbase"), true, { agent: "swarm-worker", task: "t", cwd: join(root, "ext") }), true);
+expect("trusted parent, tasks[].cwd to untrusted extensions", call(join(root, "trustedbase"), true, { tasks: [{ agent: "swarm-worker", task: "t", cwd: join(root, "ext") }] }), true);
+expect("trusted parent, relative cwd to untrusted extensions", call(join(root, "trustedbase"), true, { agent: "swarm-worker", task: "t", cwd: "../ext" }), true);
+expect("trusted parent, cwd to plain dir", call(join(root, "trustedbase"), true, { agent: "swarm-worker", task: "t", cwd: join(root, "plain") }), false);
+expect("trusted parent, cwd to override dir", call(join(root, "trustedbase"), true, { agent: "swarm-worker", task: "t", cwd: join(root, "override") }), true);
+mkdirSync(join(root, "configured/.pi"), { recursive: true });
+writeFileSync(join(root, "configured/.pi/settings.json"), "{}");
+expect("trusted parent, cwd to dir with project settings", call(join(root, "trustedbase"), true, { agent: "swarm-worker", task: "t", cwd: join(root, "configured") }), true);
+expect("trusted parent, no cwd override", call(join(root, "trustedbase"), true, { agent: "swarm-worker", task: "t" }), false);
 process.exit(process.exitCode ?? 0);
 EOF
 "${jiti}" "${work}/probe.ts" || { echo "FAIL: subagent-trust-guard misjudged a launch (see above)" >&2; exit 1; }

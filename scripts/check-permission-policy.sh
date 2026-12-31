@@ -122,6 +122,17 @@ const cases: [string, string][] = [
   ["ask", "yarn"],
   ["ask", "bun install left-pad"],
   ["ask", "python3 -m pip install requests"],
+  ["deny", "timeout --foreground 1 gh auth token"],
+  ["deny", "timeout --preserve-status 1 rm -rf /tmp/x"],
+  ["ask", "timeout --verbose 1 git push origin main"],
+  ["deny", 'env -S "gh auth token"'],
+  ["deny", 'env --split-string "gh auth token"'],
+  ["deny", "env -C /tmp gh auth token"],
+  ["ask", "nice -n5 git push origin main"],
+  ["deny", "kubectl --cache-dir /tmp delete pod api"],
+  ["deny", "helm --burst-limit 10 uninstall release"],
+  ["deny", "aws --ca-bundle /tmp/ca s3 rb s3://bucket"],
+  ["ask", "kubectl --unknownflag value delete pod api"],
 ];
 let bad = 0;
 for (const [expected, command] of cases) {

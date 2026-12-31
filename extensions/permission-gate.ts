@@ -356,7 +356,7 @@ function tokenize(text: string): string[] {
   return tokens;
 }
 
-const GIT_ARG_OPTIONS = new Set(["-C", "-c", "--config-env", "--git-dir", "--namespace", "--super-prefix", "--work-tree"]);
+const GIT_ARG_OPTIONS = new Set(["-C", "-c", "--config-env", "--git-dir", "--namespace", "--super-prefix", "--work-tree", "--exec-path", "--html-path", "--man-path", "--info-path"]);
 
 /** End index of the shell word starting at `start` (quotes kept in the slice). */
 function scanWord(text: string, start: number): number {
@@ -415,15 +415,60 @@ function stripWrappers(raw: string): string {
     }
     let rest = after;
     let hadCommand = true;
+    let expanded: string | undefined;
+    let bareHelp: string | undefined;
     switch (first.word) {
       case "env": {
         for (;;) {
           const word = leadingWord(rest);
           if (!word) break;
-          if (word.word === "-u" || word.word === "--unset") { rest = skipWord(rest, true); continue; }
-          if (word.word === "--" || /^[A-Za-z_][A-Za-z0-9_]*=/.test(word.word)
-            || word.word === "-i" || word.word === "-" || word.word === "-0" || word.word.startsWith("--ignore-environment")
-            || word.word.startsWith("-u") || word.word.startsWith("--unset=")) { rest = rest.slice(word.end); continue; }
+          const w = word.word;
+          if (w === "--") { rest = rest.slice(word.end); continue; }
+          if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { rest = rest.slice(word.end); continue; }
+          if (w.startsWith("--")) {
+            const name = w.split("=")[0];
+            const attached = w.includes("=") ? w.slice(w.indexOf("=") + 1) : undefined;
+            if (name === "--split-string") {
+              const value = attached ?? leadingWord(rest.slice(word.end))?.word ?? "";
+              rest = attached !== undefined ? rest.slice(word.end) : skipWord(rest, true);
+              // The split payload is the command: judge it as a fresh unit.
+              expanded = rest.trim() ? `${value} ${rest.trim()}` : value;
+              break;
+            }
+            if (["--chdir", "--unset", "--file", "--argv0"].includes(name)) {
+              rest = attached !== undefined ? rest.slice(word.end) : skipWord(rest, true);
+              continue;
+            }
+            if (name === "--help" || name === "--version") { bareHelp = `env ${name}`; rest = rest.slice(word.end); continue; }
+            if (["--ignore-environment", "--null", "--debug", "--list-signal-handling",
+              "--ignore-signal", "--default-signal", "--block-signal"].includes(name)) { rest = rest.slice(word.end); continue; }
+            return text; // unknown env option: leave intact; executorAsk fails closed
+          }
+          if (w === "-") { rest = rest.slice(word.end); continue; }
+          if (w.startsWith("-")) {
+            let consumedNext = false;
+            let splitValue: string | undefined;
+            let bad = false;
+            for (let j = 1; j < w.length; j++) {
+              const ch = w[j];
+              if ("i0vhV".includes(ch)) continue;
+              if ("uCfaS".includes(ch)) {
+                const attached = w.slice(j + 1);
+                if (attached) { if (ch === "S") splitValue = attached; }
+                else { consumedNext = true; if (ch === "S") splitValue = leadingWord(rest.slice(word.end))?.word ?? ""; }
+                break;
+              }
+              bad = true;
+              break;
+            }
+            if (bad) return text; // unknown env option: executorAsk fails closed
+            rest = consumedNext ? skipWord(rest, true) : rest.slice(word.end);
+            if (splitValue !== undefined) {
+              expanded = rest.trim() ? `${splitValue} ${rest.trim()}` : splitValue;
+              break;
+            }
+            continue;
+          }
           break;
         }
         break;
@@ -454,23 +499,46 @@ function stripWrappers(raw: string): string {
           const word = leadingWord(rest);
           if (!word) break;
           if (word.word === "-n" || word.word === "--adjustment") { rest = skipWord(rest, true); continue; }
-          if (word.word.startsWith("--adjustment=") || /^-\d+$/.test(word.word)) { rest = rest.slice(word.end); continue; }
+          if (word.word.startsWith("--adjustment=") || /^-\d+$/.test(word.word) || /^-n\S+$/.test(word.word)) { rest = rest.slice(word.end); continue; }
           break;
         }
         break;
       }
       case "timeout": {
+        // Boolean long flags take no operand; --signal/--kill-after (and
+        // short -s/-k) take one, attached or separate. Anything else is
+        // left intact for executorAsk to fail closed on.
+        const boolLongs = new Set(["--foreground", "--preserve-status", "--verbose", "--help", "--version"]);
+        const argLongs = new Set(["--signal", "--kill-after"]);
         let consumedDuration = false;
         for (;;) {
           const word = leadingWord(rest);
           if (!word) break;
           if (word.word === "--") { rest = rest.slice(word.end); continue; }
           if (word.word.startsWith("--")) {
-            rest = word.word.includes("=") ? rest.slice(word.end) : skipWord(rest, true);
-            continue;
+            const name = word.word.split("=")[0];
+            if (boolLongs.has(name)) { rest = rest.slice(word.end); continue; }
+            if (argLongs.has(name)) {
+              rest = word.word.includes("=") ? rest.slice(word.end) : skipWord(rest, true);
+              continue;
+            }
+            return text;
           }
           if (word.word.startsWith("-") && word.word !== "-") {
-            rest = /-[ks]/.test(word.word) && !/-[ks].+/.test(word.word) ? skipWord(rest, true) : rest.slice(word.end);
+            let consumedNext = false;
+            let bad = false;
+            for (let j = 1; j < word.word.length; j++) {
+              const ch = word.word[j];
+              if ("fpvhV".includes(ch)) continue;
+              if (ch === "k" || ch === "s") {
+                if (j === word.word.length - 1) consumedNext = true;
+                break;
+              }
+              bad = true;
+              break;
+            }
+            if (bad) return text;
+            rest = consumedNext ? skipWord(rest, true) : rest.slice(word.end);
             continue;
           }
           rest = rest.slice(word.end);
@@ -499,20 +567,76 @@ function stripWrappers(raw: string): string {
       default:
         return text;
     }
+    if (bareHelp !== undefined && !rest.trim()) return bareHelp;
+    if (expanded !== undefined) {
+      if (!expanded.trim()) return first.word;
+      text = expanded.trim();
+      continue;
+    }
     const remaining = rest.trim();
     if (!remaining || !hadCommand) return first.word;
     text = remaining;
   }
 }
 
-/** Global options taking a separate operand, per CLI whose subcommand rules sit right after the executable. */
-const CLI_ARG_OPTIONS: Record<string, Set<string>> = {
-  kubectl: new Set(["-n", "--namespace", "--context", "--cluster", "--user", "--server", "-s", "--kubeconfig", "--as", "--as-group", "--token", "--certificate-authority", "--client-certificate", "--client-key", "--log-level", "--tls-server-name"]),
-  helm: new Set(["-n", "--namespace", "--kubeconfig", "--kube-context", "--registry-config", "--repository-cache", "--repository-config"]),
-  gh: new Set(["-R", "--repo", "--hostname"]),
-  terraform: new Set(["-chdir"]),
-  aws: new Set(["--profile", "--endpoint-url", "--region", "--output", "--cli-connect-timeout", "--cli-read-timeout"]),
+/** Global options per CLI whose subcommand rules sit right after the executable: operand-taking vs boolean. */
+interface CliGlobals { args: Set<string>; bools: Set<string> }
+const CLI_GLOBALS: Record<string, CliGlobals> = {
+  git: {
+    args: GIT_ARG_OPTIONS,
+    bools: new Set(["-p", "--paginate", "--no-pager", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "-h", "--help", "--version"]),
+  },
+  kubectl: {
+    args: new Set(["-n", "--namespace", "--context", "--cluster", "--user", "--server", "-s", "--kubeconfig", "--as", "--as-group", "--as-uid", "--token", "--certificate-authority", "--client-certificate", "--client-key", "--log-level", "--tls-server-name", "--cache-dir", "--password", "--username", "--proxy-url", "--request-timeout", "--v"]),
+    bools: new Set(["-h", "--help", "--insecure-skip-tls-verify", "--alsologtostderr", "--logtostderr"]),
+  },
+  helm: {
+    args: new Set(["-n", "--namespace", "--kubeconfig", "--kube-context", "--kube-ca-file", "--kube-token", "--kube-as-user", "--kube-as-groups", "--kube-api-server", "--burst-limit", "--qps", "--registry-config", "--repository-cache", "--repository-config", "--history-max", "--log-level"]),
+    bools: new Set(["-h", "--help", "--debug"]),
+  },
+  gh: {
+    args: new Set(["-R", "--repo", "--hostname"]),
+    bools: new Set(["-h", "--help", "--version"]),
+  },
+  terraform: {
+    args: new Set(["-chdir"]),
+    bools: new Set(["-help", "--help", "-version", "--version"]),
+  },
+  aws: {
+    args: new Set(["--profile", "--endpoint-url", "--region", "--output", "--cli-connect-timeout", "--cli-read-timeout", "--ca-bundle", "--query", "--user-agent"]),
+    bools: new Set(["--help", "--no-paginate", "--no-sign-request", "--no-verify-ssl", "--debug", "--cli-input-json", "--no-cli-pager"]),
+  },
 };
+
+/**
+ * Index of the subcommand token after leading global options, or -1 when an
+ * unrecognized option could be hiding its operand in `tokens[i + 1]` and the
+ * subcommand cannot be located confidently. An `--opt=value` token is
+ * self-contained and never blocks the scan.
+ */
+function cliSubcommandIndex(tokens: string[], spec: CliGlobals): number {
+  let i = 1;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (token === "--") return i + 1;
+    if (!token.startsWith("-") || token === "-") return i;
+    if (token.includes("=")) { i++; continue; }
+    if (token.startsWith("--")) {
+      if (spec.args.has(token)) { i += 2; continue; }
+      if (spec.bools.has(token)) { i++; continue; }
+      return -1;
+    }
+    if (spec.args.has(token)) { i += 2; continue; }
+    if (spec.bools.has(token)) { i++; continue; }
+    // Attached short operand (`-nprod`, `-Rowner/repo`, `-chdir=dir` handled above).
+    if (token.length > 2 && [...spec.args].some((option) => option.length === 2 && token.startsWith(option))) { i++; continue; }
+    // Boolean short cluster (`-h` style singles combined).
+    const body = token.slice(1);
+    if (body.length > 1 && [...body].every((ch) => spec.bools.has(`-${ch}`))) { i++; continue; }
+    return -1;
+  }
+  return i;
+}
 
 /** Normalize one unit for matching: wrappers and CLI global options removed. */
 function normalizeUnit(raw: string): string {
@@ -521,28 +645,13 @@ function normalizeUnit(raw: string): string {
   if (tokens.length === 0) return "";
   // An absolute or pathed executable judges as its basename.
   if (tokens[0].includes("/")) tokens[0] = basename(tokens[0]);
-  if (tokens[0] === "git") {
-    let i = 1;
-    while (i < tokens.length && tokens[i].startsWith("-") && tokens[i] !== "--") {
-      const token = tokens[i];
-      i += GIT_ARG_OPTIONS.has(token) && !token.includes("=") ? 2 : 1;
-    }
-    if (tokens[i] === "--") i++;
-    return ["git", ...tokens.slice(i)].join(" ");
-  }
-  const argOptions = CLI_ARG_OPTIONS[tokens[0]];
-  if (argOptions) {
-    let i = 1;
-    while (i < tokens.length && tokens[i].startsWith("-") && tokens[i] !== "--" && tokens[i] !== "-") {
-      const token = tokens[i];
-      if (token.includes("=")) { i++; continue; }
-      if (argOptions.has(token)) { i += 2; continue; }
-      // Attached short value (`-nprod`, `-Rowner/repo`).
-      if (token.length > 2 && [...argOptions].some((option) => option.length === 2 && token.startsWith(option))) { i++; continue; }
-      i++;
-    }
-    if (tokens[i] === "--") i++;
-    return [tokens[0], ...tokens.slice(i)].join(" ");
+  const spec = CLI_GLOBALS[tokens[0]];
+  if (spec) {
+    const index = cliSubcommandIndex(tokens, spec);
+    // Unrecognized leading option: keep the unit intact so executorAsk can
+    // fail closed (ask) instead of an unmatched operand posing as subcommand.
+    if (index < 0) return tokens.join(" ");
+    return [tokens[0], ...tokens.slice(index)].join(" ");
   }
   return tokens.join(" ");
 }
@@ -625,6 +734,64 @@ function awkExecutes(tokens: string[], normalized: string): boolean {
     || /(?<![|])\|(?![|&])/.test(outsideStrings);
 }
 
+/** Whether an `env` unit carries an option the gate does not recognize. */
+function envUnknownOption(tokens: string[]): boolean {
+  const boolLongs = new Set(["--ignore-environment", "--null", "--debug", "--list-signal-handling", "--help", "--version", "--ignore-signal", "--default-signal", "--block-signal"]);
+  const argLongs = new Set(["--chdir", "--unset", "--file", "--argv0", "--split-string"]);
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === "--" || token === "-") continue;
+    if (token.startsWith("--")) {
+      const name = token.split("=")[0];
+      if (boolLongs.has(name)) continue;
+      if (argLongs.has(name)) { if (!token.includes("=")) i++; continue; }
+      return true;
+    }
+    if (token.startsWith("-")) {
+      let consumedNext = false;
+      for (let j = 1; j < token.length; j++) {
+        const ch = token[j];
+        if ("i0vhV".includes(ch)) continue;
+        if ("uCfaS".includes(ch)) { if (j === token.length - 1) consumedNext = true; break; }
+        return true;
+      }
+      if (consumedNext) i++;
+      continue;
+    }
+    return false; // assignment or command reached
+  }
+  return false;
+}
+
+/** Whether a `timeout` unit carries an option the gate does not recognize. */
+function timeoutUnknownOption(tokens: string[]): boolean {
+  const boolLongs = new Set(["--foreground", "--preserve-status", "--verbose", "--help", "--version"]);
+  const argLongs = new Set(["--signal", "--kill-after"]);
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === "--") continue;
+    if (token.startsWith("--")) {
+      const name = token.split("=")[0];
+      if (boolLongs.has(name)) continue;
+      if (argLongs.has(name)) { if (!token.includes("=")) i++; continue; }
+      return true;
+    }
+    if (token.startsWith("-") && token !== "-") {
+      let consumedNext = false;
+      for (let j = 1; j < token.length; j++) {
+        const ch = token[j];
+        if ("fpvhV".includes(ch)) continue;
+        if (ch === "k" || ch === "s") { if (j === token.length - 1) consumedNext = true; break; }
+        return true;
+      }
+      if (consumedNext) i++;
+      continue;
+    }
+    return false; // duration reached
+  }
+  return false;
+}
+
 /**
  * A unit that hands a command to another program so the gate never sees
  * it as a unit of its own: `find -exec`, awk `system(`, sed executing.
@@ -641,6 +808,12 @@ function executorAsk(tokens: string[], normalized: string): string | undefined {
   // `xargs` runs a command built from its input, which the gate never sees as a unit.
   if (head === "xargs")
     return "xargs*";
+  // Unrecognized wrapper/CLI options: the operand-vs-subcommand boundary
+  // cannot be located confidently, so ask rather than inherit allow.
+  if (head === "env" && envUnknownOption(tokens)) return "env -*";
+  if (head === "timeout" && timeoutUnknownOption(tokens)) return "timeout -*";
+  const cliSpec = CLI_GLOBALS[head];
+  if (cliSpec && cliSubcommandIndex(tokens, cliSpec) < 0) return `${head} -*`;
   // `git -c alias.<sub>=... <sub>` runs the configured alias instead of the
   // named subcommand: a `!` value is shell code, any other value renames
   // the subcommand the normalizer sees. Normalization drops `-c`, so ask here.
