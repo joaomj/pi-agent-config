@@ -37,7 +37,10 @@
  *   relative paths against the working directory, so a credential file
  *   named anywhere in a command is denied whatever the command is.
  * - An "ask" prompts once for the whole call: `y` yes once, `s` yes for
- *   the suggested patterns for this session, `n` no, `r` no with a reason
+ *   the suggested patterns for this session, `a` yolo (allow every ask
+ *   for this session — destructive and credential rules still deny,
+ *   because a deny is decided before any grant is consulted), `n` no,
+ *   `r` no with a reason
  *   (the reason is returned to the agent so it can change approach).
  *   One press commits; there is no double-press confirmation. Without a
  *   UI an "ask" is denied with a reason saying so. Session answers are
@@ -899,6 +902,38 @@ function astCommandUnits(command: string): { units: string[]; extraWords: string
   return out.length > 0 ? { units: out, extraWords } : undefined;
 }
 
+/**
+ * Judge an `rm`/`rmdir` unit by its targets: `allow` when every target is
+ * under `/tmp` or has a `worktree` path segment (throwaway locations),
+ * `deny` when any target is elsewhere — a glob rule cannot say that, since
+ * its `*` would also cover a real path named beside a scratch one. Targets
+ * with a shell expansion are never safe: the expanded path is unknowable.
+ * Returns undefined for a delete with no targets, leaving the rule match.
+ */
+function deleteCheck(tokens: string[]): GateCheck | undefined {
+  const head = tokens[0];
+  if (head !== "rm" && head !== "rmdir") return undefined;
+  const targets: string[] = [];
+  let flagsDone = false;
+  for (const token of tokens.slice(1)) {
+    if (!flagsDone && token === "--") { flagsDone = true; continue; }
+    if (!flagsDone && token.startsWith("-") && token !== "-") continue;
+    targets.push(token.replace(/^["']|["']$/g, ""));
+  }
+  if (targets.length === 0) return undefined;
+  const safe = (target: string) => {
+    // Braces expand (`/{worktree,etc}` names two targets, one outside every
+    // safe prefix); `$`/backticks expand to an unknowable path.
+    if (target.includes("$") || target.includes("`") || target.includes("{") || target.includes("}")) return false;
+    const segments = target.split("/");
+    // A `..` climbing out of a named segment (`/tmp/../etc`) leaves the
+    // prefix it appears to be under; leading `../` steps stay relative.
+    if (segments.some((segment, i) => segment === ".." && segments.slice(0, i).some((part) => part !== "" && part !== "." && part !== ".."))) return false;
+    return target === "/tmp" || target.startsWith("/tmp/") || segments.some((segment) => segment.includes("worktree"));
+  };
+  return targets.every(safe) ? { state: "allow" } : { state: "deny", matchedPattern: `${head} *` };
+}
+
 function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overall: GateCheck; askUnits: BashUnit[] } {
   const heredoc = stripHeredocs(command);
   const ast = astCommandUnits(command);
@@ -942,6 +977,13 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
     const shell = shellCode(rawTokens);
     // `eval` runs its joined arguments as shell code, like a shell's `-c` payload.
     const evalPayload = rawTokens[0] === "eval" && rawTokens.length > 1 ? rawTokens.slice(1).join(" ") : undefined;
+    // Deletes are judged by target (see deleteCheck); an unknown wrapper
+    // around one still fails closed to ask in the chain below. A delete
+    // verdict only replaces the generic `rm *` rule (or a default allow):
+    // a specific rule that matched — e.g. a personal `rm /tmp/*` deny — wins.
+    const deletion = deleteCheck(tokens);
+    if (deletion?.state === "deny" || (deletion && (unit.check.matchedPattern === `${tokens[0]} *` || unit.check.matchedPattern === "*")))
+      unit.check = deletion;
     if (evalPayload !== undefined) {
       const payloadCheck = bashUnits(policy, evalPayload).overall;
       const rank = { allow: 0, ask: 1, deny: 2 } as const;
@@ -1030,13 +1072,14 @@ function suggestPattern(unit: BashUnit): string {
   return `${head} *`;
 }
 
-type PromptAnswer = { kind: "yes" } | { kind: "session" } | { kind: "deny"; reason?: string };
+type PromptAnswer = { kind: "yes" } | { kind: "session" } | { kind: "yolo" } | { kind: "deny"; reason?: string };
 
 /** The interactive prompt: one press per choice in the TUI, a select elsewhere. */
 async function promptUser(ctx: ExtensionContext, title: string, displayUnits: BashUnit[], patterns: string[]): Promise<PromptAnswer> {
   const options = [
     { value: "yes" as const, key: "y", label: "Yes, once" },
     { value: "session" as const, key: "s", label: `Yes, for this session: ${patterns.join(", ")}` },
+    { value: "yolo" as const, key: "a", label: "Yolo: allow everything this session except destructive/credential actions" },
     { value: "deny" as const, key: "n", label: "No" },
     { value: "reason" as const, key: "r", label: "No, provide reason" },
   ];
@@ -1069,7 +1112,7 @@ async function promptUser(ctx: ExtensionContext, title: string, displayUnits: Ba
           const marker = i === selected ? "▶" : " ";
           lines.push(`${marker} (${option.key}) ${option.label}`);
         });
-        lines.push(theme.fg("dim", "y/s/n/r, arrows to move, Enter to choose — one press commits"));
+        lines.push(theme.fg("dim", "y/s/a/n/r, arrows to move, Enter to choose — one press commits"));
         // wrapTextWithAnsi measures visible width (ANSI sequences and
         // wide characters included), unlike string length, and keeps
         // every pattern visible across the wrapped lines.
@@ -1109,6 +1152,10 @@ export default function (pi: ExtensionAPI) {
   const authorizers = new Map<string, Authorizer>();
   const sessionPatterns = new Set<string>();
   const sessionTools = new Set<string>();
+  // Yolo (`a` at the prompt): every later ask in this session is allowed
+  // without prompting. Denies are decided before grants, so destructive
+  // and credential-exposing actions still block.
+  let yolo = false;
   // `${surface}:${pattern}` grants from the prompt, checked by glob so a
   // grant covers matching values, not only the exact value first asked about.
   const sessionToolPatterns = new Set<string>();
@@ -1136,13 +1183,13 @@ export default function (pi: ExtensionAPI) {
       // consulted, and a deny overall is returned as-is.
       if (surface === "bash" || surface === "powershell") {
         const { overall, askUnits } = bashUnits(policy, value);
-        if (overall.state === "ask" && askUnits.every((u) => sessionCovers("bash", u.normalized, u)))
+        if (overall.state === "ask" && (yolo || askUnits.every((u) => sessionCovers("bash", u.normalized, u))))
           return { state: "allow", matchedPattern: overall.matchedPattern };
         return overall;
       }
       if (surface === "path") return checkPath(policy, value);
       const check = matchSurface(policy, surface, value);
-      if (check.state === "ask" && sessionCovers(surface, value)) return { ...check, state: "allow" };
+      if (check.state === "ask" && (yolo || sessionCovers(surface, value))) return { ...check, state: "allow" };
       return check;
     },
     registerAuthorizer(name, fn) {
@@ -1172,7 +1219,7 @@ export default function (pi: ExtensionAPI) {
       const patterns = askUnits.map(suggestPattern);
       answerTitle = "Allow this command?";
       pending = async () => {
-        if (askUnits.every((u) => sessionCovers("bash", u.normalized, u))) return undefined;
+        if (yolo || askUnits.every((u) => sessionCovers("bash", u.normalized, u))) return undefined;
         // Registered authorizers (e.g. the ticket worktree link) may allow
         // asking units without a prompt: every asking unit must be allowed.
         const byAuthorizer = await Promise.all(askUnits.map(async (unit) => {
@@ -1192,6 +1239,7 @@ export default function (pi: ExtensionAPI) {
         const answer = await promptUser(ctx, answerTitle, units, patterns);
         if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId, answer: "yes" }); return undefined; }
         if (answer.kind === "session") { patterns.forEach((p) => sessionPatterns.add(p)); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionPatterns: patterns }); return undefined; }
+        if (answer.kind === "yolo") { yolo = true; logReview({ event: "permission_request.approved", requestId, answer: "yolo" }); return undefined; }
         logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
         return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this command: ${answer.reason}` : "The user denied this command." };
       };
@@ -1225,13 +1273,14 @@ export default function (pi: ExtensionAPI) {
     if (check.state === "deny") return { block: true, reason: check.reason ?? `Denied by the permission policy (rule ${check.matchedPattern ?? "*"}).` };
 
     pending = async () => {
-      if (sessionCovers(surface, value)) return undefined;
+      if (yolo || sessionCovers(surface, value)) return undefined;
       const fakeUnit: BashUnit = { raw: value, normalized: value, check, hasPrecedingCd: false };
       const requestId = randomUUID();
       logReview({ event: "permission_request.waiting", requestId, surface, toolName: tool, path: rawPath, target: value, matchedPattern: check.matchedPattern });
       const answer = await promptUser(ctx, `Allow ${tool}${rawPath ? ` (${rawPath})` : ""}?`, [fakeUnit], [value]);
       if (answer.kind === "yes") { logReview({ event: "permission_request.approved", requestId, answer: "yes" }); return undefined; }
       if (answer.kind === "session") { sessionTools.add(`${surface}:${value}`); sessionToolPatterns.add(`${surface}:${value}`); logReview({ event: "permission_request.approved", requestId, answer: "session", sessionTools: [`${surface}:${value}`] }); return undefined; }
+      if (answer.kind === "yolo") { yolo = true; logReview({ event: "permission_request.approved", requestId, answer: "yolo" }); return undefined; }
       logReview({ event: "permission_request.denied", requestId, denialReason: answer.reason });
       return { block: true, reason: answer.reason?.startsWith("This command needs approval") ? answer.reason : answer.reason ? `The user denied this tool call: ${answer.reason}` : "The user denied this tool call." };
     };

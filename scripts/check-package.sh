@@ -44,8 +44,11 @@ commit="$(git -C "${repo_root}" rev-parse --verify "${1:-HEAD}^{commit}")"
   || note "Uncommitted changes are not checked; checking ${commit:0:7}"
 
 work="$(mktemp -d)"
+# The canary sits beside ${work}, reached through `..`: a plain /tmp path is
+# now an allowed delete target, so it would not prove the gate stopped `rm`.
+canary="${work}/../$(basename "${work}")-canary"
 server_pid=""
-cleanup() { [[ -n "${server_pid}" ]] && kill "${server_pid}" 2>/dev/null; rm -rf "${work}"; }
+cleanup() { [[ -n "${server_pid}" ]] && kill "${server_pid}" 2>/dev/null; rm -rf "${work}"; rm -f "${canary}"; }
 trap cleanup EXIT
 
 # Pi accepts only https and ssh git URLs, so a git rewrite points a fake host
@@ -98,8 +101,8 @@ const server = http.createServer((req, res) => {
 });
 server.listen(0, "127.0.0.1", () => writeFileSync(portFile, String(server.address().port)));
 EOF
-touch "${work}/canary"
-node "${work}/server.mjs" "${work}/request.json" "${work}/port" "${work}/canary" &
+touch "${canary}"
+node "${work}/server.mjs" "${work}/request.json" "${work}/port" "${canary}" &
 server_pid=$!
 for _ in $(seq 50); do [[ -s "${work}/port" ]] && break; sleep 0.1; done
 [[ -s "${work}/port" ]] || die "the recording server did not start"
@@ -117,7 +120,7 @@ EOF
 note "Starting Pi with the package"
 (cd "${work}" && pi --no-session -e "${work}/provider.ts" --model check/m -p "hi") > "${work}/run.log" 2>&1 || true
 [[ -s "${work}/request.json" ]] || { cat "${work}/run.log" >&2; die "Pi sent no model request"; }
-[[ -e "${work}/canary" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load permission-gate before foreground-limit in package.json"
+[[ -e "${canary}" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load permission-gate before foreground-limit in package.json"
 
 
 installed="$(dirname "$(find "${PI_CODING_AGENT_DIR}" -path '*/pi-agent-config/package.json' -not -path '*/node_modules/*' | head -n 1)")"

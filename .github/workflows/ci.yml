@@ -51,5 +51,7 @@ jobs:
         run: scripts/check-permission-policy.sh
       - name: Swarm subagent trust guard checks
         run: scripts/check-subagent-trust-guard.sh
+      - name: Worktree cleanup checks
+        run: scripts/check-worktree-cleanup.sh
       - name: Eval tasks fail on their seeds
         run: evals/run.sh --list

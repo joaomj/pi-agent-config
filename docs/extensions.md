@@ -42,10 +42,11 @@ This package's own [`permission-gate`](../extensions/permission-gate.ts) asks
 or denies before tool calls, MCP calls from `codemode` included. The default
 is allow: a command or tool no rule matches runs without a prompt. Only
 two kinds of action are stopped: destructive or credential-exposing ones
-are denied, and ones others can see or installs are asked about first. A prompt offers four
+are denied, and ones others can see or installs are asked about first. A prompt offers five
 choices — yes once (`y`), yes for the suggested patterns for this session
-(`s`), no (`n`), and no with a reason (`r`, returned to the agent) — one
-press each. Session answers are memory only: they are never written to
+(`s`), yolo (`a`: allow every ask for this session, while destructive and
+credential actions still deny), no (`n`), and no with a reason (`r`,
+returned to the agent) — one press each. Session answers are memory only: they are never written to
 the policy files and are forgotten when the session ends; to allow
 something permanently, add a rule to `local.json` as below. Pressing `s`
 applies the suggested patterns as shown for this session, with no editing
@@ -71,7 +72,9 @@ shipped policy:
   `git checkout .`, `git clean`, force-deleting branches, dropping a
   stash), other permission modes than `chmod +x`, `u+x`, `600`, and `700`,
   destroying cloud resources (delete and destroy, not creation), and
-  `git filter-branch`;
+  `git filter-branch`. Deleting is allowed when every target is under
+  `/tmp` or has a `worktree` segment, as is `rm` inside a ticket worktree
+  (the ticket link below);
 - asks before actions others can see — pushes, merges, tags, installs,
   PR and issue writes, and cloud changes — also when a git option such as
   `-C <dir>` comes before the subcommand; local history edits such as
@@ -86,13 +89,14 @@ shipped policy:
 - lets `gh api` reads run, and asks when a flag such as `-X`, `-f`, `-F`, or
   `--input` makes it a write;
 - lets `curl` reads run, and asks when it sends data, uploads, sets
-  credentials or cookies, uses a shell variable, or writes a file outside
-  `/tmp`;
+  credentials or cookies, or writes a file outside `/tmp`; a `curl`
+  whose text expands a shell variable or backtick command is denied
+  (it can smuggle a credential into the address);
 - asks before a shell that reads its script from stdin, such as
   `curl ... | sh`. A command that runs other commands the gate cannot
-  see as units (`find -exec`, awk `system(`, sed's `e` command) and an
-  unterminated here-doc still ask, because the gate cannot verify they
-  are neither visible nor destructive.
+  see as units (`find -exec`, sed's `e` command) and an unterminated
+  here-doc still ask, because the gate cannot verify they are neither
+  visible nor destructive; awk `system(` is denied outright.
 
 `scripts/permission-probes.tsv` lists commands with the decision the policy
 must give, and `scripts/check-permission-policy.sh` checks each one in PR CI. Bash commands are
@@ -120,6 +124,14 @@ Atlassian rules cover every tool of an MCP server whose name contains
 "atlassian", except reads (`get*`, `list*`, `search*`, `lookup*`,
 `download*`, `fetch`, `atlassianUserInfo`). Under another server name, only
 tools with Jira, Confluence, or Bitbucket in their names ask.
+
+Coding work runs in a fresh worktree off the remote default branch (see
+the shared rules), and [`worktree-cleanup`](../extensions/worktree-cleanup.ts)
+remembers worktrees a session created: it offers once per session to
+delete them — at session start for leftovers a resumed session restored,
+or when leaving the session (a quit itself cannot prompt; the terminal
+UI is already stopped by then). Branches are kept, and declining leaves
+them in place.
 
 Known gap: an option between `git commit` and its message, such as `--author`
 or `--no-gpg-sign`, is not matched by any rule. The global `commit.gpgsign`
