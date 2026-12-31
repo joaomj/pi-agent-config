@@ -98,6 +98,30 @@ const cases: [string, string][] = [
   ["deny", "{ echo hi; } > /dev/tcp/169.254.169.254/80"],
   ["deny", "case ~/.ssh/config in *) echo ok ;; esac"],
   ["deny", "[[ -f ~/.ssh/config ]] && echo ok"],
+  ["deny", "env gh auth token"],
+  ["deny", "env printenv"],
+  ["deny", "env rm -rf /tmp/x"],
+  ["ask", 'FOO="a b" git push origin main'],
+  ["ask", "env -i FOO=bar git push"],
+  ["ask", "exec git push origin main"],
+  ["ask", "nohup git push origin main"],
+  ["ask", 'git -c alias.p="!gh auth token" p'],
+  ["deny", "eval 'gh auth token'"],
+  ["allow", "eval 'echo hi'"],
+  ["ask", "xargs rm -rf < filelist"],
+  ["deny", "kubectl -n prod delete pod api"],
+  ["deny", "helm -n prod uninstall release"],
+  ["deny", "terraform -chdir=prod destroy"],
+  ["ask", "gh -R acme/widgets pr create --title x"],
+  ["ask", "gh --repo acme/widgets api -X POST /repos/x"],
+  ["deny", "git checkout -f main"],
+  ["deny", "helm delete my-release"],
+  ["deny", "aws s3 rm s3://bucket/file"],
+  ["ask", "npm i left-pad"],
+  ["ask", "pnpm i left-pad"],
+  ["ask", "yarn"],
+  ["ask", "bun install left-pad"],
+  ["ask", "python3 -m pip install requests"],
 ];
 let bad = 0;
 for (const [expected, command] of cases) {
@@ -112,7 +136,21 @@ for (const tool of ["subagent", "subagent_manage", "contact_supervisor"]) {
   const got = service.checkPermission("mcp", tool).state;
   if (got !== "allow") { bad++; console.error(\`gate probe: expected allow on mcp surface for \${tool}, got \${got}\`); }
 }
-if (service.checkPermission("mcp", "some_unknown_tool").state !== "allow") { bad++; console.error("gate probe: unknown mcp tool must follow the shipped allow default"); }
+// The shipped policy allows by default, so an unknown MCP tool runs; the
+// writes other people can see (GitHub PR/issue creation, lowercase
+// Jira/Confluence servers) still ask, and their reads still allow.
+for (const [tool, expected] of [
+  ["some_unknown_tool", "allow"],
+  ["mcp__github__create_pull_request", "ask"],
+  ["mcp__github__create_issue", "ask"],
+  ["mcp__jira__create_issue", "ask"],
+  ["mcp__confluence__update_page", "ask"],
+  ["mcp__github__get_issue", "allow"],
+  ["mcp__jira__get_issue", "allow"],
+] as [string, string][]) {
+  const got = service.checkPermission("mcp", tool).state;
+  if (got !== expected) { bad++; console.error(\`gate probe: mcp \${tool} expected \${expected}, got \${got}\`); }
+}
 process.exit(bad ? 1 : 0);
 EOF
 PI_CODING_AGENT_DIR="${work}/gate" "${jiti}" "${work}/gate-probe.ts" || fail "the gate misjudged a shell-payload, here-doc, or relative-path probe"

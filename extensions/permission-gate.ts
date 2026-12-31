@@ -358,28 +358,166 @@ function tokenize(text: string): string[] {
 
 const GIT_ARG_OPTIONS = new Set(["-C", "-c", "--config-env", "--git-dir", "--namespace", "--super-prefix", "--work-tree"]);
 
-/** Leading assignments and transparent wrappers stripped, quoting intact. */
-function stripWrappers(raw: string): string {
-  let text = raw.trim();
-  for (;;) {
-    const next = text
-      .replace(/^[A-Za-z_][A-Za-z0-9_]*=\S+\s+/, "")
-      .replace(/^env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+/, "")
-      .replace(/^command\s+/, "")
-      .replace(/^time\s+/, "")
-      .replace(/^nice\s+(?:-n\s+\S+\s+|--adjustment=\S+\s+)?/, "")
-      .replace(/^timeout\s+(?:--signal=\S+\s+|-\S+\s+|\S+\s+)+?(?=[A-Za-z_\/])/, "")
-      .replace(/^stdbuf\s+-\S+\s+/, "");
-    if (next === text) break;
-    text = next.trim();
+/** End index of the shell word starting at `start` (quotes kept in the slice). */
+function scanWord(text: string, start: number): number {
+  let i = start, quote: string | undefined;
+  while (i < text.length) {
+    const ch = text[i];
+    if (quote) { if (ch === quote) quote = undefined; i++; continue; }
+    if (ch === "\\") { i += 2; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; i++; continue; }
+    if (/\s/.test(ch) || ";|&<>()".includes(ch)) break;
+    i++;
   }
-  return text;
+  return i;
 }
 
-/** Normalize one unit for matching: wrappers and `git` global options removed. */
+/** The first shell word of `text`, dequoted, and where its slice ends. */
+function leadingWord(text: string): { word: string; end: number } | undefined {
+  const start = text.search(/\S/);
+  if (start < 0) return undefined;
+  const end = scanWord(text, start);
+  if (end === start) return undefined;
+  return { word: tokenize(text.slice(start, end))[0] ?? "", end };
+}
+
+/** Consume the first word of `rest` and any word after it when `next` is set. */
+function skipWord(rest: string, next = false): string {
+  const word = leadingWord(rest);
+  if (!word) return rest;
+  rest = rest.slice(word.end);
+  if (next) { const following = leadingWord(rest); if (following) rest = rest.slice(following.end); }
+  return rest;
+}
+
+/** Drop one pair of parentheses wrapping the whole unit, if present. */
+function unwrapParens(text: string): string {
+  const trimmed = text.trim();
+  return trimmed.startsWith("(") && matchingParen(trimmed, 0) === trimmed.length - 1 ? trimmed.slice(1, -1).trim() : trimmed;
+}
+
+/**
+ * Leading assignments and transparent wrappers stripped, quoting of the
+ * remainder intact. Quote-aware: `FOO="a b" git push` strips the whole
+ * assignment, and bare `env` (which prints secrets) or `env` with only
+ * flags/assignments judges as `env`, never as the empty string behind it.
+ */
+function stripWrappers(raw: string): string {
+  let text = unwrapParens(raw.trim());
+  for (;;) {
+    const first = leadingWord(text);
+    if (!first) return text;
+    const after = text.slice(first.end);
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first.word)) {
+      if (!after.trim()) return text;
+      text = after.trim();
+      continue;
+    }
+    let rest = after;
+    let hadCommand = true;
+    switch (first.word) {
+      case "env": {
+        for (;;) {
+          const word = leadingWord(rest);
+          if (!word) break;
+          if (word.word === "-u" || word.word === "--unset") { rest = skipWord(rest, true); continue; }
+          if (word.word === "--" || /^[A-Za-z_][A-Za-z0-9_]*=/.test(word.word)
+            || word.word === "-i" || word.word === "-" || word.word === "-0" || word.word.startsWith("--ignore-environment")
+            || word.word.startsWith("-u") || word.word.startsWith("--unset=")) { rest = rest.slice(word.end); continue; }
+          break;
+        }
+        break;
+      }
+      case "exec": {
+        for (;;) {
+          const word = leadingWord(rest);
+          if (!word) break;
+          if (word.word === "--" || /^-[cl]+$/.test(word.word)) { rest = rest.slice(word.end); continue; }
+          if (/^-[a-z]*a$/.test(word.word)) { rest = skipWord(rest, true); continue; }
+          break;
+        }
+        break;
+      }
+      case "nohup":
+      case "command":
+      case "time": {
+        for (;;) {
+          const word = leadingWord(rest);
+          if (!word) break;
+          if (word.word === "--" || word.word === "-p") { rest = rest.slice(word.end); continue; }
+          break;
+        }
+        break;
+      }
+      case "nice": {
+        for (;;) {
+          const word = leadingWord(rest);
+          if (!word) break;
+          if (word.word === "-n" || word.word === "--adjustment") { rest = skipWord(rest, true); continue; }
+          if (word.word.startsWith("--adjustment=") || /^-\d+$/.test(word.word)) { rest = rest.slice(word.end); continue; }
+          break;
+        }
+        break;
+      }
+      case "timeout": {
+        let consumedDuration = false;
+        for (;;) {
+          const word = leadingWord(rest);
+          if (!word) break;
+          if (word.word === "--") { rest = rest.slice(word.end); continue; }
+          if (word.word.startsWith("--")) {
+            rest = word.word.includes("=") ? rest.slice(word.end) : skipWord(rest, true);
+            continue;
+          }
+          if (word.word.startsWith("-") && word.word !== "-") {
+            rest = /-[ks]/.test(word.word) && !/-[ks].+/.test(word.word) ? skipWord(rest, true) : rest.slice(word.end);
+            continue;
+          }
+          rest = rest.slice(word.end);
+          consumedDuration = true;
+          break;
+        }
+        hadCommand = consumedDuration;
+        break;
+      }
+      case "stdbuf": {
+        for (;;) {
+          const word = leadingWord(rest);
+          if (!word) break;
+          if (word.word.startsWith("--")) {
+            rest = word.word.includes("=") ? rest.slice(word.end) : skipWord(rest, true);
+            continue;
+          }
+          if (/^-[ioe]/.test(word.word)) {
+            rest = word.word.length > 2 ? rest.slice(word.end) : skipWord(rest, true);
+            continue;
+          }
+          break;
+        }
+        break;
+      }
+      default:
+        return text;
+    }
+    const remaining = rest.trim();
+    if (!remaining || !hadCommand) return first.word;
+    text = remaining;
+  }
+}
+
+/** Global options taking a separate operand, per CLI whose subcommand rules sit right after the executable. */
+const CLI_ARG_OPTIONS: Record<string, Set<string>> = {
+  kubectl: new Set(["-n", "--namespace", "--context", "--cluster", "--user", "--server", "-s", "--kubeconfig", "--as", "--as-group", "--token", "--certificate-authority", "--client-certificate", "--client-key", "--log-level", "--tls-server-name"]),
+  helm: new Set(["-n", "--namespace", "--kubeconfig", "--kube-context", "--registry-config", "--repository-cache", "--repository-config"]),
+  gh: new Set(["-R", "--repo", "--hostname"]),
+  terraform: new Set(["-chdir"]),
+  aws: new Set(["--profile", "--endpoint-url", "--region", "--output", "--cli-connect-timeout", "--cli-read-timeout"]),
+};
+
+/** Normalize one unit for matching: wrappers and CLI global options removed. */
 function normalizeUnit(raw: string): string {
   const text = stripWrappers(raw);
-  const tokens = tokenize(text.replace(/^\((.*)\)$/, "$1"));
+  const tokens = tokenize(unwrapParens(text));
   if (tokens.length === 0) return "";
   // An absolute or pathed executable judges as its basename.
   if (tokens[0].includes("/")) tokens[0] = basename(tokens[0]);
@@ -391,6 +529,20 @@ function normalizeUnit(raw: string): string {
     }
     if (tokens[i] === "--") i++;
     return ["git", ...tokens.slice(i)].join(" ");
+  }
+  const argOptions = CLI_ARG_OPTIONS[tokens[0]];
+  if (argOptions) {
+    let i = 1;
+    while (i < tokens.length && tokens[i].startsWith("-") && tokens[i] !== "--" && tokens[i] !== "-") {
+      const token = tokens[i];
+      if (token.includes("=")) { i++; continue; }
+      if (argOptions.has(token)) { i += 2; continue; }
+      // Attached short value (`-nprod`, `-Rowner/repo`).
+      if (token.length > 2 && [...argOptions].some((option) => option.length === 2 && token.startsWith(option))) { i++; continue; }
+      i++;
+    }
+    if (tokens[i] === "--") i++;
+    return [tokens[0], ...tokens.slice(i)].join(" ");
   }
   return tokens.join(" ");
 }
@@ -486,6 +638,32 @@ function executorAsk(tokens: string[], normalized: string): string | undefined {
     return "awk*system(*";
   if (head === "sed" && sedExecutes(tokens, normalized))
     return "sed*e*";
+  // `xargs` runs a command built from its input, which the gate never sees as a unit.
+  if (head === "xargs")
+    return "xargs*";
+  // `git -c alias.<sub>=... <sub>` runs the configured alias instead of the
+  // named subcommand: a `!` value is shell code, any other value renames
+  // the subcommand the normalizer sees. Normalization drops `-c`, so ask here.
+  if (head === "git") {
+    const configs: string[] = [];
+    let i = 1;
+    while (i < tokens.length && tokens[i].startsWith("-") && tokens[i] !== "--") {
+      const token = tokens[i];
+      if (token === "-c" || token === "--config-env") { if (tokens[i + 1]) configs.push(tokens[i + 1]); i += 2; continue; }
+      if (token.startsWith("-c") && token.length > 2) { configs.push(token.slice(2)); i++; continue; }
+      if (token.startsWith("--config-env=")) { configs.push(token.slice("--config-env=".length)); i++; continue; }
+      i += GIT_ARG_OPTIONS.has(token) && !token.includes("=") ? 2 : 1;
+    }
+    if (tokens[i] === "--") i++;
+    const subcommand = tokens[i];
+    for (const config of configs) {
+      const eq = config.indexOf("=");
+      if (eq < 0) continue;
+      const key = config.slice(0, eq), value = config.slice(eq + 1);
+      if (/^alias\./i.test(key) && (value.trimStart().startsWith("!") || key.slice("alias.".length) === subcommand))
+        return "git -c alias*";
+    }
+  }
   return undefined;
 }
 
@@ -636,7 +814,13 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
     const rawTokens = tokenize(stripWrappers(raw).replace(/^\((.*)\)$/, "$1"));
     if (rawTokens[0]?.includes("/")) rawTokens[0] = basename(rawTokens[0]);
     const shell = shellCode(rawTokens);
-    if (shell?.kind === "command") {
+    // `eval` runs its joined arguments as shell code, like a shell's `-c` payload.
+    const evalPayload = rawTokens[0] === "eval" && rawTokens.length > 1 ? rawTokens.slice(1).join(" ") : undefined;
+    if (evalPayload !== undefined) {
+      const payloadCheck = bashUnits(policy, evalPayload).overall;
+      const rank = { allow: 0, ask: 1, deny: 2 } as const;
+      if (rank[payloadCheck.state] > rank[unit.check.state]) unit.check = { ...payloadCheck };
+    } else if (shell?.kind === "command") {
       // Strictest decision wins: an explicit outer deny/ask (e.g. an
       // account rule against `-c` shells) is never discarded for an
       // allowed payload, and an asking/denied payload never inherits
