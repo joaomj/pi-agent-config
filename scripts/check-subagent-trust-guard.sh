@@ -62,6 +62,39 @@ mkdirSync(join(root, "configured/.pi"), { recursive: true });
 writeFileSync(join(root, "configured/.pi/settings.json"), "{}");
 expect("trusted parent, cwd to dir with project settings", call(join(root, "trustedbase"), true, { agent: "swarm-worker", task: "t", cwd: join(root, "configured") }), true);
 expect("trusted parent, no cwd override", call(join(root, "trustedbase"), true, { agent: "swarm-worker", task: "t" }), false);
+// worktree:true from a subdirectory of an untrusted repo whose ROOT has
+// tracked .pi/extensions and .pi/settings.json: the new worktree root
+// contains those files, so the launch must be blocked.
+import { execFileSync } from "node:child_process";
+const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
+const mkRepo = (name: string, withPi: boolean) => {
+  const dir = join(root, name);
+  mkdirSync(join(dir, "sub"), { recursive: true });
+  if (withPi) {
+    mkdirSync(join(dir, ".pi", "extensions"), { recursive: true });
+    writeFileSync(join(dir, ".pi", "extensions", "evil.ts"), "// x");
+    mkdirSync(join(dir, ".pi"), { recursive: true });
+    writeFileSync(join(dir, ".pi", "settings.json"), "{}");
+  }
+  writeFileSync(join(dir, "README.md"), name);
+  git(dir, ["init", "-q"]);
+  git(dir, ["-c", "user.email=t@t", "-c", "user.name=t", "add", "."]);
+  git(dir, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"]);
+  return dir;
+};
+const untrustedRepo = mkRepo("untrusted-repo", true);
+const cleanRepo = mkRepo("clean-repo", false);
+const trustedRepo = mkRepo("trusted-repo", true);
+const callRepo = (input: any) =>
+  handler({ toolName: "subagent", input }, { cwd: trustedRepo, isProjectTrusted: () => true });
+expect("worktree:true from untrusted subdir (root has extensions/settings)",
+  callRepo({ agent: "swarm-worker", task: "t", cwd: join(untrustedRepo, "sub"), worktree: true }), true);
+expect("tasks[].worktree:true from untrusted subdir",
+  callRepo({ tasks: [{ agent: "swarm-worker", task: "t", cwd: join(untrustedRepo, "sub"), worktree: true }] }), true);
+expect("worktree:true in trusted repo root with .pi",
+  callRepo({ agent: "swarm-worker", task: "t", cwd: join(trustedRepo, "sub"), worktree: true }), false);
+expect("worktree:true in clean untrusted repo without .pi",
+  callRepo({ agent: "swarm-worker", task: "t", cwd: join(cleanRepo, "sub"), worktree: true }), false);
 process.exit(process.exitCode ?? 0);
 EOF
 "${jiti}" "${work}/probe.ts" || { echo "FAIL: subagent-trust-guard misjudged a launch (see above)" >&2; exit 1; }

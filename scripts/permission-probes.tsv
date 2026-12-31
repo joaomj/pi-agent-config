@@ -166,3 +166,19 @@ deny	kubectl --cache-dir /tmp delete pod api
 deny	helm --burst-limit 10 uninstall release
 deny	aws --ca-bundle /tmp/ca s3 rb s3://bucket
 ask	kubectl --unknownflag value delete pod api
+deny	env -S "-i" gh auth token
+deny	env -S "-i" rm -rf /tmp/x
+deny	env --split-string "-C /tmp" gh auth token
+deny	env -S "-u FOO" gh auth token
+deny	env -S "" gh auth token
+deny	/usr/bin/env gh auth token
+ask	/usr/bin/env git push origin main
+deny	/usr/bin/timeout 5 gh auth token
+deny	/usr/bin/nice -n5 gh auth token
+ask	env find . -exec rm {} +
+deny	aws s3 --region us-east-1 rm s3://bucket/key
+deny	aws s3 --profile prod rb s3://bucket
+ask	env kubectl --unknownflag value delete pod api
+ask	setsid rm -rf /tmp/x
+ask	flock /tmp/lock rm -rf /tmp/x
+ask	watch -n1 ls

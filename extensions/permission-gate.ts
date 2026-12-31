@@ -22,14 +22,17 @@
  *   parser rejects the command does the older hand splitter (top-level
  *   `&&`, `||`, `;`, `|`, `|&`, background `&`; a redirection's `&` is not
  *   a separator) take over. Each unit is judged on its own, after stripping leading
- *   assignments and wrappers (`env FOO=1`, `time`, `timeout 30`, `nice`)
- *   and `git` global options (`git -C <dir> push` judges as `git push`).
+ *   assignments and wrappers (`env`, `exec`, `nohup`, `time`, `timeout`,
+ *   `nice`, `stdbuf`, token-based so `/usr/bin/env` and `env -S` judge the
+ *   underlying command, and unknown wrapper options ask) and CLI global
+ *   options (`git -C <dir> push`, `kubectl -n <ns> delete`, `gh -R o/r pr create`).
  *   Command substitutions (including process substitutions) are judged
  *   too, as is the payload of `bash -c <payload>`: the payload is judged
  *   as its own command instead of inheriting the shell's blanket allow.
  *   Units that hand a command to another program without the gate seeing
- *   it as a unit — `find -exec`, awk `system(`, sed's `e` command — ask
- *   rather than inherit a blanket allow. Path arguments (including
+ *   it as a unit — `find -exec`, awk `system(`, sed's `e` command, `xargs`,
+ *   `setsid`, `flock`, `watch`, `git -c alias` invocations — ask rather
+ *   than inherit a blanket allow, and `eval` payloads are judged too. Path arguments (including
  *   redirect targets) are judged against the `path` rules, resolving
  *   relative paths against the working directory, so a credential file
  *   named anywhere in a command is denied whatever the command is.
@@ -358,224 +361,214 @@ function tokenize(text: string): string[] {
 
 const GIT_ARG_OPTIONS = new Set(["-C", "-c", "--config-env", "--git-dir", "--namespace", "--super-prefix", "--work-tree", "--exec-path", "--html-path", "--man-path", "--info-path"]);
 
-/** End index of the shell word starting at `start` (quotes kept in the slice). */
-function scanWord(text: string, start: number): number {
-  let i = start, quote: string | undefined;
-  while (i < text.length) {
-    const ch = text[i];
-    if (quote) { if (ch === quote) quote = undefined; i++; continue; }
-    if (ch === "\\") { i += 2; continue; }
-    if (ch === "'" || ch === '"') { quote = ch; i++; continue; }
-    if (/\s/.test(ch) || ";|&<>()".includes(ch)) break;
-    i++;
-  }
-  return i;
-}
-
-/** The first shell word of `text`, dequoted, and where its slice ends. */
-function leadingWord(text: string): { word: string; end: number } | undefined {
-  const start = text.search(/\S/);
-  if (start < 0) return undefined;
-  const end = scanWord(text, start);
-  if (end === start) return undefined;
-  return { word: tokenize(text.slice(start, end))[0] ?? "", end };
-}
-
-/** Consume the first word of `rest` and any word after it when `next` is set. */
-function skipWord(rest: string, next = false): string {
-  const word = leadingWord(rest);
-  if (!word) return rest;
-  rest = rest.slice(word.end);
-  if (next) { const following = leadingWord(rest); if (following) rest = rest.slice(following.end); }
-  return rest;
-}
-
 /** Drop one pair of parentheses wrapping the whole unit, if present. */
 function unwrapParens(text: string): string {
   const trimmed = text.trim();
   return trimmed.startsWith("(") && matchingParen(trimmed, 0) === trimmed.length - 1 ? trimmed.slice(1, -1).trim() : trimmed;
 }
 
+const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const ENV_ARG_LONG = new Set(["--chdir", "--unset", "--file", "--argv0"]);
+const ENV_BOOL_LONG = new Set([
+  "--ignore-environment", "--null", "--debug", "--list-signal-handling",
+  "--ignore-signal", "--default-signal", "--block-signal",
+]);
+const TIMEOUT_BOOL_LONG = new Set(["--foreground", "--preserve-status", "--verbose", "--help", "--version"]);
+const TIMEOUT_ARG_LONG = new Set(["--signal", "--kill-after"]);
+
+interface StrippedUnit {
+  /** Remaining argv after leading assignments and transparent wrappers. */
+  tokens: string[];
+  /** A wrapper carried an option we could not parse: caller must fail closed to ask. */
+  wrapperUnknown: boolean;
+}
+
 /**
- * Leading assignments and transparent wrappers stripped, quoting of the
- * remainder intact. Quote-aware: `FOO="a b" git push` strips the whole
- * assignment, and bare `env` (which prints secrets) or `env` with only
- * flags/assignments judges as `env`, never as the empty string behind it.
+ * Strip leading `NAME=VALUE` assignments and transparent command wrappers
+ * (`env`, `timeout`, `nice`, `nohup`, `exec`, `command`, `time`, `stdbuf`),
+ * returning the real command's tokens. Runs on tokens (with executable
+ * basenames matched, so `/usr/bin/env` strips too) and uses explicit
+ * boolean-vs-operand option tables: an unknown option sets `wrapperUnknown`
+ * so the unit asks rather than returning an unmatched string that inherits
+ * allow. `env -S`/`--split-string` words are spliced back into `env`'s own
+ * argument stream and parsing continues there, exactly as real `env` does
+ * (`env -S "-i" gh auth token` strips `-i` and judges `gh auth token`).
+ * An `env` invocation left with no command returns `["env"]` so the secret-
+ * printing deny rule fires (except `env --help`/`--version`).
  */
-function stripWrappers(raw: string): string {
-  let text = unwrapParens(raw.trim());
+function stripWrappers(raw: string): StrippedUnit {
+  let tokens = tokenize(unwrapParens(raw));
   for (;;) {
-    const first = leadingWord(text);
-    if (!first) return text;
-    const after = text.slice(first.end);
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first.word)) {
-      if (!after.trim()) return text;
-      text = after.trim();
+    if (tokens.length === 0) return { tokens: [], wrapperUnknown: false };
+    if (ENV_ASSIGN.test(tokens[0])) {
+      if (tokens.length === 1) return { tokens, wrapperUnknown: false };
+      tokens = tokens.slice(1);
       continue;
     }
-    let rest = after;
-    let hadCommand = true;
-    let expanded: string | undefined;
-    let bareHelp: string | undefined;
-    switch (first.word) {
-      case "env": {
-        for (;;) {
-          const word = leadingWord(rest);
-          if (!word) break;
-          const w = word.word;
-          if (w === "--") { rest = rest.slice(word.end); continue; }
-          if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { rest = rest.slice(word.end); continue; }
-          if (w.startsWith("--")) {
-            const name = w.split("=")[0];
-            const attached = w.includes("=") ? w.slice(w.indexOf("=") + 1) : undefined;
-            if (name === "--split-string") {
-              const value = attached ?? leadingWord(rest.slice(word.end))?.word ?? "";
-              rest = attached !== undefined ? rest.slice(word.end) : skipWord(rest, true);
-              // The split payload is the command: judge it as a fresh unit.
-              expanded = rest.trim() ? `${value} ${rest.trim()}` : value;
-              break;
-            }
-            if (["--chdir", "--unset", "--file", "--argv0"].includes(name)) {
-              rest = attached !== undefined ? rest.slice(word.end) : skipWord(rest, true);
-              continue;
-            }
-            if (name === "--help" || name === "--version") { bareHelp = `env ${name}`; rest = rest.slice(word.end); continue; }
-            if (["--ignore-environment", "--null", "--debug", "--list-signal-handling",
-              "--ignore-signal", "--default-signal", "--block-signal"].includes(name)) { rest = rest.slice(word.end); continue; }
-            return text; // unknown env option: leave intact; executorAsk fails closed
+    const head = basename(tokens[0]);
+    const rest = tokens.slice(1);
+    if (head === "env") {
+      const args = [...rest];
+      let j = 0, splices = 0, helpFlag: string | undefined, sawEnd = false;
+      while (j < args.length) {
+        const t = args[j];
+        if (sawEnd || !t.startsWith("-") || t === "-") {
+          if (ENV_ASSIGN.test(t)) { j++; continue; }
+          break;
+        }
+        if (t === "--") { sawEnd = true; j++; continue; }
+        if (t.startsWith("--")) {
+          const eq = t.indexOf("=");
+          const name = eq >= 0 ? t.slice(0, eq) : t;
+          const attached = eq >= 0 ? t.slice(eq + 1) : undefined;
+          if (name === "--split-string") {
+            if (splices++ > 16) return { tokens: ["env", ...args], wrapperUnknown: true };
+            const value = attached !== undefined ? attached : args[j + 1];
+            if (value === undefined) return { tokens: ["env", ...args], wrapperUnknown: true };
+            args.splice(j, attached !== undefined ? 1 : 2, ...tokenize(value));
+            continue; // re-examine args[j]: split words enter env's own argv stream
           }
-          if (w === "-") { rest = rest.slice(word.end); continue; }
-          if (w.startsWith("-")) {
-            let consumedNext = false;
-            let splitValue: string | undefined;
-            let bad = false;
-            for (let j = 1; j < w.length; j++) {
-              const ch = w[j];
-              if ("i0vhV".includes(ch)) continue;
-              if ("uCfaS".includes(ch)) {
-                const attached = w.slice(j + 1);
-                if (attached) { if (ch === "S") splitValue = attached; }
-                else { consumedNext = true; if (ch === "S") splitValue = leadingWord(rest.slice(word.end))?.word ?? ""; }
-                break;
+          if (ENV_ARG_LONG.has(name)) {
+            if (attached !== undefined) j++;
+            else if (args[j + 1] !== undefined) j += 2;
+            else return { tokens: ["env", ...args], wrapperUnknown: true };
+            continue;
+          }
+          if (name === "--help" || name === "--version") { helpFlag = name; j++; continue; }
+          if (ENV_BOOL_LONG.has(name)) { j++; continue; }
+          return { tokens: ["env", ...args], wrapperUnknown: true };
+        }
+        // Short cluster: bools i0vhV; value-taking uCfaS (attached or next arg).
+        let consumedNext = false, spliced = false, bad = false;
+        for (let k = 1; k < t.length; k++) {
+          const ch = t[k];
+          if ("i0vhV".includes(ch)) continue;
+          if ("uCfaS".includes(ch)) {
+            const attached = t.slice(k + 1);
+            if (attached) {
+              if (ch === "S") {
+                if (splices++ > 16) return { tokens: ["env", ...args], wrapperUnknown: true };
+                args.splice(j, 1, ...tokenize(attached));
+                spliced = true;
               }
-              bad = true;
-              break;
+            } else {
+              const value = args[j + 1];
+              if (value === undefined) { bad = true; break; }
+              if (ch === "S") {
+                if (splices++ > 16) return { tokens: ["env", ...args], wrapperUnknown: true };
+                args.splice(j, 2, ...tokenize(value));
+                spliced = true;
+              } else consumedNext = true;
             }
-            if (bad) return text; // unknown env option: executorAsk fails closed
-            rest = consumedNext ? skipWord(rest, true) : rest.slice(word.end);
-            if (splitValue !== undefined) {
-              expanded = rest.trim() ? `${splitValue} ${rest.trim()}` : splitValue;
-              break;
-            }
-            continue;
+            break; // operand consumed rest of token or next arg
           }
+          bad = true;
           break;
         }
-        break;
+        if (bad) return { tokens: ["env", ...args], wrapperUnknown: true };
+        if (spliced) continue;
+        j += consumedNext ? 2 : 1;
       }
-      case "exec": {
-        for (;;) {
-          const word = leadingWord(rest);
-          if (!word) break;
-          if (word.word === "--" || /^-[cl]+$/.test(word.word)) { rest = rest.slice(word.end); continue; }
-          if (/^-[a-z]*a$/.test(word.word)) { rest = skipWord(rest, true); continue; }
-          break;
-        }
-        break;
-      }
-      case "nohup":
-      case "command":
-      case "time": {
-        for (;;) {
-          const word = leadingWord(rest);
-          if (!word) break;
-          if (word.word === "--" || word.word === "-p") { rest = rest.slice(word.end); continue; }
-          break;
-        }
-        break;
-      }
-      case "nice": {
-        for (;;) {
-          const word = leadingWord(rest);
-          if (!word) break;
-          if (word.word === "-n" || word.word === "--adjustment") { rest = skipWord(rest, true); continue; }
-          if (word.word.startsWith("--adjustment=") || /^-\d+$/.test(word.word) || /^-n\S+$/.test(word.word)) { rest = rest.slice(word.end); continue; }
-          break;
-        }
-        break;
-      }
-      case "timeout": {
-        // Boolean long flags take no operand; --signal/--kill-after (and
-        // short -s/-k) take one, attached or separate. Anything else is
-        // left intact for executorAsk to fail closed on.
-        const boolLongs = new Set(["--foreground", "--preserve-status", "--verbose", "--help", "--version"]);
-        const argLongs = new Set(["--signal", "--kill-after"]);
-        let consumedDuration = false;
-        for (;;) {
-          const word = leadingWord(rest);
-          if (!word) break;
-          if (word.word === "--") { rest = rest.slice(word.end); continue; }
-          if (word.word.startsWith("--")) {
-            const name = word.word.split("=")[0];
-            if (boolLongs.has(name)) { rest = rest.slice(word.end); continue; }
-            if (argLongs.has(name)) {
-              rest = word.word.includes("=") ? rest.slice(word.end) : skipWord(rest, true);
-              continue;
-            }
-            return text;
-          }
-          if (word.word.startsWith("-") && word.word !== "-") {
-            let consumedNext = false;
-            let bad = false;
-            for (let j = 1; j < word.word.length; j++) {
-              const ch = word.word[j];
-              if ("fpvhV".includes(ch)) continue;
-              if (ch === "k" || ch === "s") {
-                if (j === word.word.length - 1) consumedNext = true;
-                break;
-              }
-              bad = true;
-              break;
-            }
-            if (bad) return text;
-            rest = consumedNext ? skipWord(rest, true) : rest.slice(word.end);
-            continue;
-          }
-          rest = rest.slice(word.end);
-          consumedDuration = true;
-          break;
-        }
-        hadCommand = consumedDuration;
-        break;
-      }
-      case "stdbuf": {
-        for (;;) {
-          const word = leadingWord(rest);
-          if (!word) break;
-          if (word.word.startsWith("--")) {
-            rest = word.word.includes("=") ? rest.slice(word.end) : skipWord(rest, true);
-            continue;
-          }
-          if (/^-[ioe]/.test(word.word)) {
-            rest = word.word.length > 2 ? rest.slice(word.end) : skipWord(rest, true);
-            continue;
-          }
-          break;
-        }
-        break;
-      }
-      default:
-        return text;
-    }
-    if (bareHelp !== undefined && !rest.trim()) return bareHelp;
-    if (expanded !== undefined) {
-      if (!expanded.trim()) return first.word;
-      text = expanded.trim();
+      const command = args.slice(j);
+      if (command.length === 0) return { tokens: helpFlag ? ["env", helpFlag] : ["env"], wrapperUnknown: false };
+      tokens = command;
       continue;
     }
-    const remaining = rest.trim();
-    if (!remaining || !hadCommand) return first.word;
-    text = remaining;
+    if (head === "timeout") {
+      let j = 0, endOfOpts = false, helpFlag: string | undefined;
+      while (j < rest.length) {
+        const t = rest[j];
+        if (t === "--" && !endOfOpts) { endOfOpts = true; j++; continue; }
+        if (endOfOpts || !t.startsWith("-") || t === "-") break;
+        if (t.startsWith("--")) {
+          const name = t.split("=")[0];
+          if (TIMEOUT_BOOL_LONG.has(name)) { if (name === "--help" || name === "--version") helpFlag = name; j++; continue; }
+          if (TIMEOUT_ARG_LONG.has(name)) {
+            if (t.includes("=")) j++;
+            else if (rest[j + 1] !== undefined) j += 2;
+            else return { tokens: ["timeout", ...rest], wrapperUnknown: true };
+            continue;
+          }
+          return { tokens: ["timeout", ...rest], wrapperUnknown: true };
+        }
+        let consumedNext = false, bad = false;
+        for (let k = 1; k < t.length; k++) {
+          const ch = t[k];
+          if ("fpvhV".includes(ch)) { if (ch === "h") helpFlag = "-h"; continue; }
+          if (ch === "k" || ch === "s") { if (k === t.length - 1) consumedNext = true; break; }
+          bad = true; break;
+        }
+        if (bad || (consumedNext && rest[j + 1] === undefined)) return { tokens: ["timeout", ...rest], wrapperUnknown: true };
+        j += consumedNext ? 2 : 1;
+      }
+      // Skip the DURATION operand; what follows is the command.
+      if (rest[j] === undefined) return { tokens: helpFlag ? ["timeout", helpFlag] : ["timeout"], wrapperUnknown: false };
+      const command = rest.slice(j + 1);
+      if (command.length === 0) return { tokens: ["timeout"], wrapperUnknown: true }; // `timeout 5` alone runs nothing, but no command judged
+      tokens = command;
+      continue;
+    }
+    if (head === "nice") {
+      let j = 0, endOfOpts = false;
+      while (j < rest.length) {
+        const t = rest[j];
+        if (t === "--" && !endOfOpts) { endOfOpts = true; j++; continue; }
+        if (endOfOpts || !t.startsWith("-") || t === "-") break;
+        if (t === "-n" || t === "--adjustment") {
+          if (rest[j + 1] === undefined) return { tokens: ["nice", ...rest], wrapperUnknown: true };
+          j += 2; continue;
+        }
+        if (/^-n\S+$/.test(t) || /^-\d+$/.test(t) || t.startsWith("--adjustment=")) { j++; continue; }
+        if (t === "--help" || t === "-h" || t === "--version" || t === "-V") { j++; continue; }
+        return { tokens: ["nice", ...rest], wrapperUnknown: true };
+      }
+      if (rest.length === j) return { tokens: ["nice"], wrapperUnknown: false };
+      tokens = rest.slice(j);
+      continue;
+    }
+    if (head === "exec" || head === "nohup" || head === "command" || head === "time" || head === "stdbuf") {
+      let j = 0, endOfOpts = false;
+      const boolFlags: Record<string, string[]> = {
+        exec: ["-c", "-l"], nohup: ["--help", "--version"], command: ["-p", "-v", "-V"], time: ["-p", "--help"], stdbuf: ["--help", "--version"],
+      };
+      const argFlags: Record<string, string[]> = {
+        exec: ["-a"], nohup: [], command: [], time: ["-o", "--output"], stdbuf: ["-i", "--input", "-o", "--output", "-e", "--error"],
+      };
+      const bools = new Set(boolFlags[head]), argOpts = new Set(argFlags[head]);
+      while (j < rest.length) {
+        const t = rest[j];
+        if (t === "--" && !endOfOpts) { endOfOpts = true; j++; continue; }
+        if (endOfOpts || !t.startsWith("-") || t === "-") break;
+        if (t.startsWith("--")) {
+          const name = t.split("=")[0];
+          if (bools.has(name)) { j++; continue; }
+          if (argOpts.has(name)) {
+            if (t.includes("=")) j++;
+            else if (rest[j + 1] !== undefined) j += 2;
+            else return { tokens: [head, ...rest], wrapperUnknown: true };
+            continue;
+          }
+          return { tokens: [head, ...rest], wrapperUnknown: true };
+        }
+        // Short clusters: exec `-cl`, exec `-a NAME` / `-aNAME`.
+        let consumedNext = false, bad = false;
+        for (let k = 1; k < t.length; k++) {
+          const ch = `-${t[k]}`;
+          if (bools.has(ch)) continue;
+          if (argOpts.has(ch)) {
+            if (k < t.length - 1) break; // attached operand
+            consumedNext = true; break;
+          }
+          bad = true; break;
+        }
+        if (bad || (consumedNext && rest[j + 1] === undefined)) return { tokens: [head, ...rest], wrapperUnknown: true };
+        j += consumedNext ? 2 : 1;
+      }
+      if (rest.length === j) return { tokens: [head], wrapperUnknown: false };
+      tokens = rest.slice(j);
+      continue;
+    }
+    return { tokens, wrapperUnknown: false };
   }
 }
 
@@ -638,22 +631,47 @@ function cliSubcommandIndex(tokens: string[], spec: CliGlobals): number {
   return i;
 }
 
-/** Normalize one unit for matching: wrappers and CLI global options removed. */
-function normalizeUnit(raw: string): string {
-  const text = stripWrappers(raw);
-  const tokens = tokenize(unwrapParens(text));
-  if (tokens.length === 0) return "";
+interface NormalizedUnit {
+  /** Command with wrappers and CLI global options removed, for rule matching. */
+  text: string;
+  /** Wrapper-stripped argv with basenamed executable, for shell/executor checks. */
+  tokens: string[];
+  /** Unrecognized wrapper or global option: fail closed to ask. */
+  failClosed: boolean;
+}
+
+/** Normalize one unit: wrappers and CLI global options removed, fail-closed flag kept. */
+function normalizeUnit(raw: string): NormalizedUnit {
+  const stripped = stripWrappers(raw);
+  const tokens = [...stripped.tokens];
+  if (tokens.length === 0) return { text: "", tokens, failClosed: stripped.wrapperUnknown };
   // An absolute or pathed executable judges as its basename.
   if (tokens[0].includes("/")) tokens[0] = basename(tokens[0]);
   const spec = CLI_GLOBALS[tokens[0]];
   if (spec) {
     const index = cliSubcommandIndex(tokens, spec);
-    // Unrecognized leading option: keep the unit intact so executorAsk can
-    // fail closed (ask) instead of an unmatched operand posing as subcommand.
-    if (index < 0) return tokens.join(" ");
-    return [tokens[0], ...tokens.slice(index)].join(" ");
+    if (index < 0) return { text: tokens.join(" "), tokens, failClosed: true };
+    const out = [tokens[0], ...tokens.slice(index)];
+    // `aws s3` accepts AWS global options between the service and its operation
+    // (`aws s3 --region us-east-1 rm ...`); drop them so `aws s3 rm*` matches.
+    if (out[0] === "aws" && out[1] === "s3") {
+      const awsSpec = CLI_GLOBALS.aws;
+      let k = 2, unknown = false;
+      while (k < out.length) {
+        const t = out[k];
+        if (t === "--") { k++; break; }
+        if (!t.startsWith("-") || t === "-") break;
+        if (t.includes("=")) { k++; continue; }
+        if (awsSpec.args.has(t)) { k += 2; continue; }
+        if (awsSpec.bools.has(t)) { k++; continue; }
+        unknown = true; break;
+      }
+      if (unknown) return { text: out.join(" "), tokens, failClosed: true };
+      return { text: [out[0], out[1], ...out.slice(k)].join(" "), tokens, failClosed: stripped.wrapperUnknown };
+    }
+    return { text: out.join(" "), tokens, failClosed: stripped.wrapperUnknown };
   }
-  return tokens.join(" ");
+  return { text: tokens.join(" "), tokens, failClosed: stripped.wrapperUnknown };
 }
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
@@ -734,64 +752,6 @@ function awkExecutes(tokens: string[], normalized: string): boolean {
     || /(?<![|])\|(?![|&])/.test(outsideStrings);
 }
 
-/** Whether an `env` unit carries an option the gate does not recognize. */
-function envUnknownOption(tokens: string[]): boolean {
-  const boolLongs = new Set(["--ignore-environment", "--null", "--debug", "--list-signal-handling", "--help", "--version", "--ignore-signal", "--default-signal", "--block-signal"]);
-  const argLongs = new Set(["--chdir", "--unset", "--file", "--argv0", "--split-string"]);
-  for (let i = 1; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token === "--" || token === "-") continue;
-    if (token.startsWith("--")) {
-      const name = token.split("=")[0];
-      if (boolLongs.has(name)) continue;
-      if (argLongs.has(name)) { if (!token.includes("=")) i++; continue; }
-      return true;
-    }
-    if (token.startsWith("-")) {
-      let consumedNext = false;
-      for (let j = 1; j < token.length; j++) {
-        const ch = token[j];
-        if ("i0vhV".includes(ch)) continue;
-        if ("uCfaS".includes(ch)) { if (j === token.length - 1) consumedNext = true; break; }
-        return true;
-      }
-      if (consumedNext) i++;
-      continue;
-    }
-    return false; // assignment or command reached
-  }
-  return false;
-}
-
-/** Whether a `timeout` unit carries an option the gate does not recognize. */
-function timeoutUnknownOption(tokens: string[]): boolean {
-  const boolLongs = new Set(["--foreground", "--preserve-status", "--verbose", "--help", "--version"]);
-  const argLongs = new Set(["--signal", "--kill-after"]);
-  for (let i = 1; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token === "--") continue;
-    if (token.startsWith("--")) {
-      const name = token.split("=")[0];
-      if (boolLongs.has(name)) continue;
-      if (argLongs.has(name)) { if (!token.includes("=")) i++; continue; }
-      return true;
-    }
-    if (token.startsWith("-") && token !== "-") {
-      let consumedNext = false;
-      for (let j = 1; j < token.length; j++) {
-        const ch = token[j];
-        if ("fpvhV".includes(ch)) continue;
-        if (ch === "k" || ch === "s") { if (j === token.length - 1) consumedNext = true; break; }
-        return true;
-      }
-      if (consumedNext) i++;
-      continue;
-    }
-    return false; // duration reached
-  }
-  return false;
-}
-
 /**
  * A unit that hands a command to another program so the gate never sees
  * it as a unit of its own: `find -exec`, awk `system(`, sed executing.
@@ -805,15 +765,10 @@ function executorAsk(tokens: string[], normalized: string): string | undefined {
     return "awk*system(*";
   if (head === "sed" && sedExecutes(tokens, normalized))
     return "sed*e*";
-  // `xargs` runs a command built from its input, which the gate never sees as a unit.
-  if (head === "xargs")
-    return "xargs*";
-  // Unrecognized wrapper/CLI options: the operand-vs-subcommand boundary
-  // cannot be located confidently, so ask rather than inherit allow.
-  if (head === "env" && envUnknownOption(tokens)) return "env -*";
-  if (head === "timeout" && timeoutUnknownOption(tokens)) return "timeout -*";
-  const cliSpec = CLI_GLOBALS[head];
-  if (cliSpec && cliSubcommandIndex(tokens, cliSpec) < 0) return `${head} -*`;
+  // `xargs`, `setsid`, `flock` and `watch` run a command built from their
+  // arguments/input, which the gate never sees as a unit of its own.
+  if (head === "xargs" || head === "setsid" || head === "flock" || head === "watch")
+    return `${head}*`;
   // `git -c alias.<sub>=... <sub>` runs the configured alias instead of the
   // named subcommand: a `!` value is shell code, any other value renames
   // the subcommand the normalizer sees. Normalization drops `-c`, so ask here.
@@ -961,7 +916,7 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
   const seenNormalized = new Set<string>();
   for (let rawIndex = 0; rawIndex < raws.length; rawIndex++) {
     const raw = raws[rawIndex];
-    const normalized = normalizeUnit(raw);
+    const { text: normalized, tokens: rawTokens, failClosed } = normalizeUnit(raw);
     if (!normalized) continue;
     // Scanner-found substitutions are appended after the AST units; only
     // those supplements dedupe, so a command legitimately repeated in
@@ -984,8 +939,6 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
     // Shell options are read from the unit as written, not the normalized
     // form: normalization drops the quotes that group a `-c` payload into
     // one argument, and only that first argument is the shell program.
-    const rawTokens = tokenize(stripWrappers(raw).replace(/^\((.*)\)$/, "$1"));
-    if (rawTokens[0]?.includes("/")) rawTokens[0] = basename(rawTokens[0]);
     const shell = shellCode(rawTokens);
     // `eval` runs its joined arguments as shell code, like a shell's `-c` payload.
     const evalPayload = rawTokens[0] === "eval" && rawTokens.length > 1 ? rawTokens.slice(1).join(" ") : undefined;
@@ -1005,7 +958,7 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
       // Executor checks take the quote-aware tokens as written: the
       // normalized form loses the quoting that keeps a sed script with
       // spaces (`'1 e …'`) in one piece.
-      const forcing = shell?.kind === "stdin" ? `${tokens[0]} -s*` : executorAsk(rawTokens, normalized);
+      const forcing = failClosed ? `${tokens[0]} -*` : shell?.kind === "stdin" ? `${tokens[0]} -s*` : executorAsk(rawTokens, normalized);
       if (forcing) unit.check = { state: "ask", matchedPattern: forcing, reason: `This command runs other commands the gate cannot judge (${normalized}); approval asks for them.` };
     }
     // A credential path named anywhere denies (or asks) regardless of the command.

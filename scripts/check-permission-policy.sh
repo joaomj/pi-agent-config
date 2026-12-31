@@ -133,6 +133,14 @@ const cases: [string, string][] = [
   ["deny", "helm --burst-limit 10 uninstall release"],
   ["deny", "aws --ca-bundle /tmp/ca s3 rb s3://bucket"],
   ["ask", "kubectl --unknownflag value delete pod api"],
+  ["deny", 'env -S "-i" gh auth token'],
+  ["deny", 'env --split-string "-C /tmp" gh auth token'],
+  ["deny", "env -S '' gh auth token"],
+  ["deny", "/usr/bin/env gh auth token"],
+  ["ask", "/usr/bin/env git push origin main"],
+  ["ask", "env find . -exec rm {} +"],
+  ["deny", "aws s3 --region us-east-1 rm s3://bucket/key"],
+  ["ask", "env kubectl --unknownflag value delete pod api"],
 ];
 let bad = 0;
 for (const [expected, command] of cases) {
