@@ -72,7 +72,9 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    registrations of the `subagent` tool would stop Pi from starting. The
    plain form removes the user entry; for a project entry also run the
    matching `pi remove -l <source>`, then check `pi list` shows none
-   left before updating.
+   left before updating. (If one is still listed at startup, the
+   package's duplicate guard stops Pi naming the entry and this removal
+   command instead of Pi's tool-conflict error.)
 
 2. Update, then restart Pi:
 
@@ -80,8 +82,9 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    pi update --extensions
    ```
 
-   Before updating, `pi list` shows no `pi-cached-compaction` in either
-   list.
+   Before updating, `pi list` shows no `pi-cached-compaction` and no
+   separate `subagent` package (`@pi-plugins/subagent`, `pi-lean-sub`, or
+   `pi-subagents`) in either list.
 
 ## New install
 
