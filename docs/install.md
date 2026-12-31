@@ -71,7 +71,13 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    both would register the `subagent` tool and Pi would not start. The
    plain form removes the user entry; for a project entry also run
    `pi remove -l npm:@pi-plugins/subagent`, then check `pi list` shows
-   none left before updating.
+   none left before updating. Do the same for
+   `npm:pi-plan-mode-lean` and its upstream `npm:@narumitw/pi-plan-mode`
+   if either is listed separately, under User or Project packages: this
+   package bundles the lean wrapper now (see
+   [Plan mode](extensions.md#plan-mode)), and a separate copy registers
+   conflicting plan tools. The `-l` form applies to project entries the
+   same way, and checks `pi list` shows none left before updating.
 
 2. Update, then restart Pi:
 

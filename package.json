@@ -26,6 +26,7 @@
     "@ff-labs/pi-fff": "0.12.1",
     "@opencode/browse": "0.5.2",
     "@pi-plugins/subagent": "0.5.2",
+    "pi-plan-mode-lean": "0.69.0",
     "unbash": "4.0.12"
   },
   "peerDependencies": {
@@ -39,6 +40,7 @@
       "skills"
     ],
     "extensions": [
+      "extensions/plan-mode-default.ts",
       "extensions/duplicate-guard.ts",
       "extensions/permission-policy.ts",
       "extensions/permission-gate.ts",
@@ -50,6 +52,7 @@
       "extensions/ticket-harness.ts",
       "node_modules/@ff-labs/pi-fff/src/index.ts",
       "node_modules/@pi-plugins/subagent/dist/index.mjs",
+      "node_modules/pi-plan-mode-lean/index.ts",
       "extensions/detached-promotion.ts",
       "extensions/fast-compaction.ts"
     ]
@@ -63,6 +66,7 @@
   "bundledDependencies": [
     "@ff-labs/pi-fff",
     "@pi-plugins/subagent",
+    "pi-plan-mode-lean",
     "unbash"
   ],
   "optionalDependencies": {
