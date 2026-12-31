@@ -2,6 +2,30 @@
 
 All notable changes to this configuration are documented here. This file is generated from version tags and commit history.
 
+## [v0.22.0] - 2026-12-31
+
+### Added
+
+- feat: bundle lean plan mode, new sessions plan by default
+- feat: yolo session grants, /tmp and worktree deletes, worktree-by-default with quit cleanup
+- feat(permissions): allow by default, deny destructive, ask only for visible and install actions
+- feat(swarm): bundle pi-lean-sub for async gated workers
+
+### Fixed
+
+- fix(review): restore PI_PLAN_MODE so nested headless pi does not inherit plan mode
+- fix(review): brace-expansion guard for deletes, prompt where the UI is live
+- fix(permissions): token-based wrapper stripper and worktree-root trust check
+- fix(permissions): fail closed on unknown wrapper/CLI options, check swarm child cwd trust
+- fix(permissions): close wrapper, global-option, executor and alias bypasses from review
+- fix(duplicate-guard): resolve project-scoped entries in project storage
+- fix(swarm): address review findings on lean-sub children
+- fix: name the separate subagent package that blocks startup
+
+### Changed
+
+- test(permissions): run policy probes in PR CI and drop duplicate probe harnesses
+
 ## [v0.21.0] - 2026-12-29
 
 ### Added

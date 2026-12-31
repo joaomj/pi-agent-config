@@ -1,6 +1,6 @@
 {
   "name": "@joaomj/pi-agent-config",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "type": "module",
   "description": "Shared rules, prompt templates, skills, and extensions for the Pi coding agent, installed as one Pi package",
   "license": "MIT",
