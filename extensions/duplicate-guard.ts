@@ -8,12 +8,13 @@
  * This guard names the two sources and the command that removes one.
  *
  * The same trap comes from an older separate package that registers a tool
- * this package now bundles: `pi-subagents` (and a separate
- * `@pi-plugins/subagent` entry) registers `subagent`, which the bundled
- * `@pi-plugins/subagent` also registers. `pi update --extensions` does not
- * remove the separate entry, so an upgraded machine fails to start naming
- * only the tool. This guard names that entry and its removal command too,
- * and only while this package actually bundles the subagent extension.
+ * this package now bundles: `pi-subagents` (and separate
+ * `@pi-plugins/subagent` or `pi-lean-sub` entries) register `subagent`,
+ * which the bundled subagent extension also registers. `pi update
+ * --extensions` does not remove the separate entry, so an upgraded machine
+ * fails to start naming only the tool. This guard names that entry and
+ * its removal command too, and only while this package actually bundles
+ * a subagent extension.
  *
  * It reads the settings files itself: `pi.getSettings()` is not available while
  * extensions load, and a thrown error ends startup with a readable message. A
@@ -34,21 +35,32 @@ const OWN_MANIFEST = JSON.parse(readFileSync(join(OWN_DIR, "package.json"), "utf
 };
 const OWN_NAME = OWN_MANIFEST.name;
 /** Separate packages that register the `subagent` tool this package bundles. */
-const SUBAGENT_CONFLICTS = new Set(["pi-subagents", "@pi-plugins/subagent"]);
-const BUNDLES_SUBAGENT = (OWN_MANIFEST.pi?.extensions ?? []).some((p) => p.includes("@pi-plugins/subagent"));
+const SUBAGENT_CONFLICTS = new Set(["pi-subagents", "@pi-plugins/subagent", "pi-lean-sub"]);
+/** Bundled extensions that register `subagent` (either generation this package shipped). */
+const BUNDLED_SUBAGENT_PROVIDERS = ["@pi-plugins/subagent", "pi-lean-sub"];
+const BUNDLES_SUBAGENT = (OWN_MANIFEST.pi?.extensions ?? []).some((p) =>
+  BUNDLED_SUBAGENT_PROVIDERS.some((provider) => p.includes(provider)),
+);
 
 type Entry = string | { source: string; autoload?: boolean };
 
-/** The directory a configured source resolves to, or undefined for another form. */
+/**
+ * The directory a configured source resolves to, or undefined for another form.
+ * `base` is the scope's storage root: the agent dir for user settings, and
+ * `<cwd>/.pi` for project settings. Pi resolves npm and git packages under
+ * that root (`<base>/npm/node_modules/<name>`, `<base>/git/<repo>`) and local
+ * paths from it (`pi install -l ./vendor-pkg` in a project stores
+ * `"../vendor-pkg"`, relative to `<cwd>/.pi`).
+ */
 function sourceDir(source: string, base: string): string | undefined {
   if (source.startsWith("npm:")) {
     const spec = source.slice("npm:".length);
     const name = spec.startsWith("@") ? spec.split("@").slice(0, 2).join("@") : spec.split("@")[0];
-    return name ? join(AGENT_DIR, "npm", "node_modules", name) : undefined;
+    return name ? join(base, "npm", "node_modules", name) : undefined;
   }
   if (source.startsWith("git:")) {
     const repo = source.slice("git:".length).replace(/@[^/]*$/, "").replace(/\.git$/, "");
-    return join(AGENT_DIR, "git", repo);
+    return join(base, "git", repo);
   }
   return isAbsolute(source) ? source : resolve(base, source);
 }
@@ -68,8 +80,8 @@ function copiesIn(
   base: string,
   local: boolean,
   names: Set<string>,
-): Map<string, { source: string; local: boolean }> {
-  const copies = new Map<string, { source: string; local: boolean }>();
+): Map<string, { source: string; local: boolean; dir: string }> {
+  const copies = new Map<string, { source: string; local: boolean; dir: string }>();
   if (!existsSync(settingsPath)) return copies;
   let packages: Entry[];
   try {
@@ -82,15 +94,18 @@ function copiesIn(
     const source = typeof entry === "string" ? entry : entry.source;
     const dir = sourceDir(source, base);
     const name = dir ? packageName(dir) : undefined;
-    if (dir && dir !== OWN_DIR && name && names.has(name)) copies.set(dir, { source, local });
+    // Key by scope plus directory, so the same package in user and project
+    // settings stays two entries (each with its own removal command).
+    if (dir && dir !== OWN_DIR && name && names.has(name))
+      copies.set(`${local ? "project" : "user"}:${dir}`, { source, local, dir });
   }
   return copies;
 }
 
-function entriesNamed(names: Set<string>): Map<string, { source: string; local: boolean }> {
+function entriesNamed(names: Set<string>): Map<string, { source: string; local: boolean; dir: string }> {
   return new Map([
     ...copiesIn(join(AGENT_DIR, "settings.json"), AGENT_DIR, false, names),
-    ...copiesIn(join(process.cwd(), ".pi", "settings.json"), process.cwd(), true, names),
+    ...copiesIn(join(process.cwd(), ".pi", "settings.json"), join(process.cwd(), ".pi"), true, names),
   ]);
 }
 
@@ -102,14 +117,14 @@ function quote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-function removalLines(entries: Map<string, { source: string; local: boolean }>): string {
+function removalLines(entries: Map<string, { source: string; local: boolean; dir: string }>): string {
   return [...entries.values()]
     .map(({ source, local }) => `  pi remove ${local ? "-l " : ""}${quote(source)}`)
     .join("\n");
 }
 
 if (copies.size > 0) {
-  const others = [...copies].map(([dir, { source }]) => `  ${source} -> ${dir}`).join("\n");
+  const others = [...copies.values()].map(({ source, dir }) => `  ${source} -> ${dir}`).join("\n");
   throw new Error(
     `${OWN_NAME} is configured more than once, so Pi loads two copies and refuses their tools:\n` +
       `  this copy -> ${OWN_DIR}\n${others}\n` +
@@ -118,7 +133,7 @@ if (copies.size > 0) {
 }
 
 if (subagentConflicts.size > 0) {
-  const others = [...subagentConflicts].map(([dir, { source }]) => `  ${source} -> ${dir}`).join("\n");
+  const others = [...subagentConflicts.values()].map(({ source, dir }) => `  ${source} -> ${dir}`).join("\n");
   throw new Error(
     `A separate package also registers the "subagent" tool this package bundles, so Pi refuses to start:\n${others}\n` +
       `Remove the separate entry (this package already ships its subagent):\n${removalLines(subagentConflicts)}`,

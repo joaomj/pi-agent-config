@@ -6,10 +6,11 @@
 #
 # With --release it also checks the release-only items: the shipped bash
 # policy decides each row of scripts/permission-probes.tsv as expected, the
-# user-browser skill runs the pinned browse CLI, a second package entry trips
-# the duplicate guard, no shipped skill has unparseable frontmatter, the
-# npm tarball contains the root files extensions read at runtime at startup
-# (AGENTS.md for shared-rules; a git install would not catch a missing one),
+# user-browser skill runs the pinned browse CLI, a second package entry and
+# a project-scoped separate pi-subagents entry trip the duplicate guard, no
+# shipped skill has unparseable frontmatter, the npm tarball contains the
+# root files extensions read at runtime at startup (AGENTS.md for
+# shared-rules; a git install would not catch a missing one),
 # and a tarball installed the way Pi installs npm packages -- dependencies
 # hoisted to the installer's root, not inside this package -- still has
 # every extension path package.json points at (the bundled pi-fff and
@@ -205,6 +206,19 @@ cp "${work}/settings.json.before-dup" "${dup_settings}"
 grep -qiF 'also registers the "subagent" tool' <<<"${sub_out}" || die "duplicate-guard did not fire on a separate pi-subagents entry"
 grep -qiF "pi remove '${work}/stub-pi-subagents'" <<<"${sub_out}" \
   || die "duplicate-guard error does not name the pi remove command for the pi-subagents entry"
+
+# The same separate entry installed at project scope: Pi stores project npm
+# packages under <cwd>/.pi/npm/node_modules and the entry in
+# <cwd>/.pi/settings.json, so the guard must look there (with the -l removal
+# form), not only in the user agent dir.
+mkdir -p "${work}/proj/.pi/npm/node_modules/pi-subagents"
+printf '{\n  "name": "pi-subagents",\n  "version": "0.0.0"\n}\n' > "${work}/proj/.pi/npm/node_modules/pi-subagents/package.json"
+printf '{"packages":["npm:pi-subagents"]}\n' > "${work}/proj/.pi/settings.json"
+proj_out="$(cd "${work}/proj" && pi --no-session -p "hi" 2>&1 || true)"
+rm -rf "${work}/proj/.pi"
+grep -qiF 'also registers the "subagent" tool' <<<"${proj_out}" || die "duplicate-guard did not fire on a project-scoped pi-subagents entry"
+grep -qiF "pi remove -l 'npm:pi-subagents'" <<<"${proj_out}" \
+  || die "duplicate-guard error does not name the pi remove -l command for the project pi-subagents entry"
 
 # No skill may ship with frontmatter Pi cannot parse; Pi warns at startup and
 # drops the skill instead of failing the run. Validate the installed skills
