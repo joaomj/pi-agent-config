@@ -508,7 +508,10 @@
       "*slack*join*": "ask",
       "*slack*leave*": "ask",
       "*slack*set*": "ask",
-      "*slack*upload*": "ask"
+      "*slack*upload*": "ask",
+      "subagent": "allow",
+      "subagent_manage": "allow",
+      "contact_supervisor": "allow"
     },
     "skill": "allow"
   }

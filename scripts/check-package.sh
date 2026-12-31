@@ -6,10 +6,11 @@
 #
 # With --release it also checks the release-only items: the shipped bash
 # policy decides each row of scripts/permission-probes.tsv as expected, the
-# user-browser skill runs the pinned browse CLI, a second package entry trips
-# the duplicate guard, no shipped skill has unparseable frontmatter, the
-# npm tarball contains the root files extensions read at runtime at startup
-# (AGENTS.md for shared-rules; a git install would not catch a missing one),
+# user-browser skill runs the pinned browse CLI, a second package entry and
+# a project-scoped separate pi-subagents entry trip the duplicate guard, no
+# shipped skill has unparseable frontmatter, the npm tarball contains the
+# root files extensions read at runtime at startup (AGENTS.md for
+# shared-rules; a git install would not catch a missing one),
 # and a tarball installed the way Pi installs npm packages -- dependencies
 # hoisted to the installer's root, not inside this package -- still has
 # every extension path package.json points at (the bundled pi-fff and
@@ -186,6 +187,39 @@ grep -qiF "configured more than once" <<<"${dup_out}" || die "duplicate-guard di
 grep -qiF "pi remove '${repo_root}'" <<<"${dup_out}" \
   || die "duplicate-guard error does not name the pi remove command for the extra entry"
 
+# A separate pi-subagents entry (a stub local package with that name, so Pi
+# loads nothing from it) also registers "subagent", which this package now
+# bundles; the guard must name it and its removal command, not Pi's
+# tool-conflict error. The stub stays out of the restored settings.
+mkdir -p "${work}/stub-pi-subagents"
+printf '{\n  "name": "pi-subagents",\n  "version": "0.0.0",\n  "type": "module",\n  "pi": {"extensions": ["./index.ts"]}\n}\n' > "${work}/stub-pi-subagents/package.json"
+printf 'export default function () {}\n' > "${work}/stub-pi-subagents/index.ts"
+node - "${dup_settings}" "${work}/stub-pi-subagents" <<'NODEEOF'
+import { readFileSync, writeFileSync } from "node:fs";
+const [settingsPath, extra] = process.argv.slice(2);
+const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+settings.packages = [...(settings.packages ?? []), extra];
+writeFileSync(settingsPath, `${JSON.stringify(settings)}\n`);
+NODEEOF
+sub_out="$(cd "${work}" && pi --no-session -p "hi" 2>&1 || true)"
+cp "${work}/settings.json.before-dup" "${dup_settings}"
+grep -qiF 'also registers the "subagent" tool' <<<"${sub_out}" || die "duplicate-guard did not fire on a separate pi-subagents entry"
+grep -qiF "pi remove '${work}/stub-pi-subagents'" <<<"${sub_out}" \
+  || die "duplicate-guard error does not name the pi remove command for the pi-subagents entry"
+
+# The same separate entry installed at project scope: Pi stores project npm
+# packages under <cwd>/.pi/npm/node_modules and the entry in
+# <cwd>/.pi/settings.json, so the guard must look there (with the -l removal
+# form), not only in the user agent dir.
+mkdir -p "${work}/proj/.pi/npm/node_modules/pi-subagents"
+printf '{\n  "name": "pi-subagents",\n  "version": "0.0.0"\n}\n' > "${work}/proj/.pi/npm/node_modules/pi-subagents/package.json"
+printf '{"packages":["npm:pi-subagents"]}\n' > "${work}/proj/.pi/settings.json"
+proj_out="$(cd "${work}/proj" && pi --no-session -p "hi" 2>&1 || true)"
+rm -rf "${work}/proj/.pi"
+grep -qiF 'also registers the "subagent" tool' <<<"${proj_out}" || die "duplicate-guard did not fire on a project-scoped pi-subagents entry"
+grep -qiF "pi remove -l 'npm:pi-subagents'" <<<"${proj_out}" \
+  || die "duplicate-guard error does not name the pi remove -l command for the project pi-subagents entry"
+
 # No skill may ship with frontmatter Pi cannot parse; Pi warns at startup and
 # drops the skill instead of failing the run. Validate the installed skills
 # with Pi's own loader, since neither --help nor print mode reports skill
@@ -236,7 +270,7 @@ const system = request.messages.filter((m) => m.role === "system" || m.role === 
 const tools = (request.tools ?? []).map((t) => t.function?.name ?? t.name);
 const rule = readFileSync(rulesPath, "utf8").split("\n").find((line) => line.startsWith("1. **"));
 const failures = [];
-for (const tool of ["bash", "job_output", "job_tasks", "job_kill", "fffind", "ffgrep", "codemode_kill"]) {
+for (const tool of ["bash", "job_output", "job_tasks", "job_kill", "fffind", "ffgrep", "codemode_kill", "subagent", "subagent_manage"]) {
   if (!tools.includes(tool)) failures.push(`tool ${tool} is missing`);
 }
 for (const line of log.split("\n")) {
