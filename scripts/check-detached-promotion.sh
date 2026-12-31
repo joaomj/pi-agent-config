@@ -23,6 +23,9 @@
 #    command that ends without the text says it never appeared.
 # 8. `job_output` caps each read, and an invalid `filter` regex does not
 #    advance the read offset.
+# 9. A lean-sub child session (`<cwd>/.pi/subagents/sessions/<id>.jsonl`)
+#    never promotes: a foreground command still running at the limit is
+#    killed there and leaves no job behind, so nothing outlives the child.
 #   scripts/check-detached-promotion.sh
 #
 # Uses a scratch Pi directory and state home; your own configuration is not
@@ -354,3 +357,19 @@ nth 3 | grep -qF '1\\n2\\n3\\n4\\n5\\n' || die "job_output: output after the bad
 nth 3 | grep -q '19999' && die "job_output: the first read returned more than one capped chunk"
 nth 4 | grep -q '19999' || die "job_output: the second read did not reach the end of the log"
 echo "OK: job_output caps reads and a bad filter consumes nothing"
+
+# 9. Child session: no promotion, no job left behind.
+mkdir -p "${work}/childproj/.pi/subagents/sessions"
+before_jobs="$(find "${state_root}" -mindepth 1 -maxdepth 1 2>/dev/null | sort)"
+printf '%s' '[{"tool":"bash","args":{"command":"sleep 30"}},{"text":"Done."}]' > "${work}/scenario.json"
+: > "${work}/requests.jsonl"
+{ echo '{"type":"prompt","message":"go"}'; sleep 8; } \
+  | (cd "${work}/childproj" && pi --mode rpc -ne --session-dir "${work}/childproj/.pi/subagents/sessions" "${extensions[@]}" --tools "${tools}" --model check/m) \
+  > "${work}/run.log" 2>&1 || { tail -20 "${work}/run.log" >&2; die "child: pi exited with an error"; }
+requests=$(wc -l < "${work}/requests.jsonl")
+[[ ${requests} -eq 2 ]] || { cat "${work}/run.log" >&2; die "child: expected 2 model requests, got ${requests}"; }
+nth 2 | grep -qi 'timeout' || { nth 2 | head -c 2000 >&2; die "child: the over-limit command was not killed at the limit"; }
+nth 2 | grep -qi 'moved to the background as detached job' && die "child: the over-limit command was promoted to a job in a child session"
+after_jobs="$(find "${state_root}" -mindepth 1 -maxdepth 1 2>/dev/null | sort)"
+[[ "${before_jobs}" == "${after_jobs}" ]] || die "child: a job directory was left behind in a child session"
+echo "OK: a child session never promotes; an over-limit command is killed at the limit and leaves no job"
