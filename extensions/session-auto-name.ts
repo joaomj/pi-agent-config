@@ -17,7 +17,10 @@
  *
  * A session that already has a name, from `/name`, `--name`, or an earlier
  * run, keeps it. Messages that other extensions send are not prompts and are
- * skipped.
+ * skipped. A lean-sub child session (transcript under
+ * `<cwd>/.pi/subagents/sessions/`) is skipped entirely: its prompt arrives
+ * with the default `interactive` source, naming it would only burn one
+ * extra model call per child.
  */
 
 import { basename } from "node:path";
@@ -54,6 +57,25 @@ function shorten(text: string, maxWords: number, maxChars: number): string {
     out = boundary > 0 ? out.slice(0, boundary) : out.slice(0, maxChars);
   }
   return out.trim();
+}
+
+/**
+ * Whether this session is a `pi-lean-sub` child: its transcript lives under
+ * `<cwd>/.pi/subagents/sessions/`. A child prompt arrives with Pi's default
+ * `interactive` source, so the source alone cannot tell it from a user
+ * prompt — but naming a throwaway child session buys nothing and costs one
+ * extra model call per child.
+ */
+function isChildSession(ctx: { sessionManager?: { getSessionFile?: () => string | undefined } }): boolean {
+  try {
+    const file = ctx.sessionManager?.getSessionFile?.();
+    if (!file) return false;
+    const parts = file.split(/[\\/]/);
+    const i = parts.lastIndexOf(".pi");
+    return i >= 0 && parts[i + 1] === "subagents" && parts[i + 2] === "sessions";
+  } catch {
+    return false;
+  }
 }
 
 function folderOf(cwd: string): string {
@@ -100,14 +122,15 @@ export default function (pi: ExtensionAPI) {
   let pending: string | undefined;
   let attempted = false;
 
-  pi.on("input", async (event, _ctx) => {
-    if (attempted || event.source === "extension" || pi.getSessionName()) return { action: "continue" };
+  pi.on("input", async (event, ctx) => {
+    if (attempted || event.source === "extension" || pi.getSessionName() || isChildSession(ctx)) return { action: "continue" };
     attempted = true;
     pending = event.text;
     return { action: "continue" };
   });
 
   pi.on("agent_end", async (event, ctx) => {
+    if (isChildSession(ctx)) { pending = undefined; return; }
     const job = pending;
     pending = undefined;
     const model = ctx.model;
