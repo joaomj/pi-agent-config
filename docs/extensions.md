@@ -217,8 +217,11 @@ upstream `PI_PLAN_MODE` switch for interactive sessions that have not set
 it themselves, so new sessions start in plan mode: the agent explores,
 asks or discusses, and proposes a plan; edits start only after you
 approve it in the plan menu (implement here, start fresh and implement,
-save for later, or discard). Headless sessions (subagent children
-included) never enter plan mode this way, and `/plan exit` leaves it for
+save for later, or discard). The switch removes the value it set once
+plan mode has read it, so a nested headless `pi` spawned from the
+session does not inherit it and start read-only by mistake. Headless
+sessions (subagent children included) never enter plan mode this way,
+and `/plan exit` leaves it for
 the rest of the session. Launching with `PI_PLAN_MODE=0 pi` opts a
 session out before it starts.
 
