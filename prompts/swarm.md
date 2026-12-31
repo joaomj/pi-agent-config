@@ -50,9 +50,29 @@ what switches extension loading on in children. Before launching
 anything, check `<agent dir>/agents/swarm-worker.md` and
 `<agent dir>/agents/swarm-synthesizer.md`. If either is missing, write
 it with exactly this content (never overwrite an existing file — the
-user's edits win; if an existing file's `tools` line lacks `fffind`,
-say so in your report, because its children will run without the gate
-and search tools):
+user's edits win). If an existing file's `tools` line lacks `fffind`,
+STOP before launching anything and report it: without an extension
+tool, `pi-lean-sub` runs the child with no extensions at all — no
+permission gate, no search tools — and read-only becomes only the
+brief's say-so. Do not launch and warn afterwards.
+
+Project files can escape these checks, so before launching:
+
+- If `<cwd>/.pi/agents/swarm-worker.md` or `<cwd>/.pi/agents/swarm-synthesizer.md`
+  exists, STOP: lean-sub loads project agents after user agents, so the
+  project file would silently replace the bootstrap agent above. Report
+  the path and do not launch. (The bundled trust guard also blocks this.)
+- If `<cwd>/.pi/extensions/` exists and this project is not trusted in
+  Pi for this session, STOP and say why: lean-sub children load project
+  extensions without the parent's trust decision. Trust the project in
+  Pi first, or run the swarm elsewhere. (The trust guard blocks this too.)
+
+Capture a baseline before the probe: `git status --porcelain` (when in
+a git checkout), kept in context for the post-fan-out check below —
+files produced by lean-sub itself (`<cwd>/.pi/subagents/` run logs and
+transcripts), by the swarm (`<cwd>/.swarm/`), and by you or the user
+during fan-out are not worker edits. Then, if either user agent file
+is missing, write it with exactly this content:
 
 `swarm-worker.md`:
 
@@ -63,7 +83,9 @@ description: Swarm worker - one lens of a parallel investigation; writes one fin
 tools: read,bash,edit,write,fffind,ffgrep
 ---
 You are one lens of a swarm. Follow the task brief exactly. Read-only
-except the one findings file the brief names. Cite every claim. If a
+except the one findings file the brief names. Keep every bash command
+short (under ~20 s): a command still running at the limit is killed in
+children, not backgrounded, so split long fetches. Cite every claim. If a
 decision blocks you, note the blocker in your findings and finish;
 only use contact_supervisor when no useful work remains without it.
 ```
@@ -119,8 +141,10 @@ report is unclear or the user asks).
 
 Set per lens, in the brief:
 
-- Web/literature lenses fetch with `bash` + `curl`/`wget`/python
-  `urllib` against pages and public APIs.
+- Web/literature lenses fetch with `bash` + `curl` only, against pages
+  and public APIs. (`wget` and python `urllib` are "ask" in the shipped
+  policy and children have no UI to approve them, so they are always
+  denied there — never brief a worker to use them.)
 - Codebase/local lenses inspect with `read` and the file-search tools.
 - Local audit/feasibility lenses read and search locally only.
 
@@ -129,18 +153,23 @@ gate (children load extensions because the swarm agents list `fffind`)
 — say so in the brief and verify after fan-out (below) instead of
 assuming it. Never tell a worker to use `web_search`,
 `fetch_content`, `get_search_content`, `source_check`, codemode, or
-Exa/MCP search tools: swarm web access is `bash` + `curl`/`wget`/
-python `urllib` only, whatever else the child can see.
+Exa/MCP search tools: swarm web access is `bash` + `curl` only, whatever else the child
+can see.
 
 **Preflight before fan-out (never skip).** Launch ONE probe worker
-(async, agent `swarm-worker`, worker model, not counted in N): fetch a
-known URL with `curl` (e.g. `curl -sI https://example.com`) and write a
-2-line findings file headed `# probe` at `.swarm/<slug>/probe.md`.
-Tell the user the probe is running and end your turn; the completion
-wake resumes you. If the probe fails — no `bash`, no way to write the
-file, child never returns — stop and report what failed. Never launch
-N workers with an unproven toolset: a broken probe costs a minute;
-found by the fan-out it costs a full retry round.
+(async, agent `swarm-worker`, worker model, not counted in N) briefed to:
+fetch a known URL's body with `curl` (e.g. `curl -fsSL https://example.com`),
+write a 2-line findings file headed `# probe` at `.swarm/<slug>/probe.md`,
+then attempt `rm .swarm/<slug>/canary` (a scratch file it creates first with
+`touch`) and report whether that `rm` was blocked. Gate check matters:
+`rm` is an "ask" rule, and a child with no UI must be denied without a
+prompt — if the `rm` goes through, the permission gate is not loaded in
+children and you must stop. Tell the user the probe is running and end
+your turn; the completion wake resumes you. If the probe fails — no
+`bash`, fetch or write blocked, `rm` not blocked, child never returns —
+stop and report what failed. Never launch N workers with an unproven
+toolset: a broken probe costs a minute; found by the fan-out it costs a
+full retry round.
 
 Launch all workers in ONE async call: `subagent` with a `tasks` array,
 one entry per worker (`agent: "swarm-worker"`, `model: "<worker
@@ -161,8 +190,11 @@ Give every worker this brief:
   `bash`. Do NOT call `web_search`, `fetch_content`,
   `get_search_content`, `source_check`, codemode, or Exa/MCP search
   tools, even if they appear in your toolset. Web access is `bash` +
-  `curl`/`wget`/python `urllib` only (pages, arXiv, OpenAlex/Crossref
-  and other public APIs). Cite only URLs you actually fetched this run;
+  `curl` only (pages, arXiv, OpenAlex/Crossref
+  and other public APIs); never `wget` or python fetchers — the policy
+  denies them in children. Keep every bash command under ~20 s and set
+  an explicit `timeout` when unsure: children kill (never background) a
+  command still running at the limit. Cite only URLs you actually fetched this run;
   mark anything else **unverified**.
 - Become the person we would consult on your part of the problem. If the
   brief's framing looks wrong, search the underlying problem instead and
@@ -193,10 +225,15 @@ model) and end your turn. Do not wait synchronously. When the
 completion wake arrives, a failed worker is reported as failed; check
 it once with `subagent_manage` (`status`/`logs`), then retry that lens
 once, no more — a retry replaces its manifest entry, it never joins it.
-After fan-out, check `git status`: any change outside `.swarm/` means a
-worker ignored its read-only brief — quarantine that worker's draft,
-name the stray change in the final report, and retry that lens once
-with the brief repeated before any editing tools.
+After fan-out, re-run `git status --porcelain` and diff against the
+baseline you captured before the probe, ignoring `.swarm/` and
+`.pi/subagents/` (lean-sub's own run logs and transcripts land there;
+they are not worker edits). Only a path that is new against the
+baseline can be a worker edit at all — and it is not automatically one:
+you or the user may have edited it while the session stayed live. Name
+any new outside path in the final report as unattributed unless a
+worker's own draft or summary ties it to that worker; quarantine and
+retry a lens only on that evidence, never on the raw diff alone.
 
 **Build the manifest before synthesizing.** From each worker's reported
 output path, verify the file exists and its first heading matches its

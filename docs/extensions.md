@@ -207,7 +207,12 @@ no package change — edit or delete the file to change the picks.
 `swarm-synthesizer`) in the agent dir on first use. Their `tools` lists
 name the `fffind` extension tool, which is what makes lean-sub load
 extensions — including this package's permission gate — inside child
-sessions; its built-in agents run without extensions. At most 4
+sessions; its built-in agents run without extensions. A swarm launch
+is refused when a project `.pi/agents/swarm-*.md` would shadow the
+user-level agent, or when the project is untrusted and carries
+`.pi/extensions/` (lean-sub children do not inherit the parent's trust
+decision; the guard in [`subagent-trust-guard.ts`](../extensions/subagent-trust-guard.ts)
+blocks the launch in the parent instead). At most 4
 children run at once by default (`PI_LEAN_SUBAGENTS_MAX_CONCURRENCY`
 raises it); further swarm workers queue inside the extension and the
 group completion wake still arrives once, when all have finished.

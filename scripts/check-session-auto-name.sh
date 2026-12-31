@@ -16,6 +16,9 @@
 #    call; the name comes from the first prompt's call.
 # 7. A title reply cut off by the token limit (stopReason "length") names
 #    nothing.
+# 8. A lean-sub child session (transcript under .pi/subagents/sessions/)
+#    gets no title call at all — its prompt arrives with the default
+#    "interactive" source, which alone cannot tell it from a user prompt.
 #
 #   scripts/check-session-auto-name.sh
 #
@@ -154,3 +157,9 @@ got=$(run "${work}/s7" length "$(prompt "${long}")")
 [[ "${got}" == "0|" ]] || die "length-truncated title: expected '0|', got '${got}'"
 [[ $(wc -l < "${work}/title-requests") -eq 1 ]] || die "length-truncated title: expected 1 title request, got $(wc -l < "${work}/title-requests")"
 echo "OK: a reply cut off by the token limit names nothing"
+
+# 8.
+got=$(run "${project}/.pi/subagents/sessions" ok "$(prompt "${long}")")
+[[ "${got}" == "0|" ]] || die "child session: expected no name, got '${got}'"
+[[ ! -s "${work}/title-requests" ]] || die "child session: a title was still asked for a subagent child"
+echo "OK: a subagent child session gets no title call and no name"

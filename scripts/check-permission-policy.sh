@@ -104,6 +104,15 @@ for (const [expected, command] of cases) {
   const got = service.checkPermission("bash", command).state;
   if (got !== expected) { bad++; console.error(\`gate probe: expected \${expected}, got \${got}: \${JSON.stringify(command)}\`); }
 }
+// Non-bash tools other than the file tools are judged on the "mcp" surface
+// (permission-gate.ts surfaceByTool): the shipped allow rules for the
+// subagent tools and contact_supervisor must live there, where the gate
+// looks. A top-level permission.<tool> rule is never read.
+for (const tool of ["subagent", "subagent_manage", "contact_supervisor"]) {
+  const got = service.checkPermission("mcp", tool).state;
+  if (got !== "allow") { bad++; console.error(\`gate probe: expected allow on mcp surface for \${tool}, got \${got}\`); }
+}
+if (service.checkPermission("mcp", "some_unknown_tool").state !== "ask") { bad++; console.error("gate probe: unknown mcp tool must still ask"); }
 process.exit(bad ? 1 : 0);
 EOF
 PI_CODING_AGENT_DIR="${work}/gate" "${jiti}" "${work}/gate-probe.ts" || fail "the gate misjudged a shell-payload, here-doc, or relative-path probe"
@@ -184,6 +193,14 @@ for (const line of lastComponent.render(40)) {
     bad++;
     console.error("session probe: prompt line exceeds render width (" + visibleWidth(line) + " > 40): " + line.slice(0, 60));
   }
+}
+// The subagent tools and contact_supervisor run without opening a prompt:
+// parents would otherwise be asked on every launch, and a child (no UI)
+// would have contact_supervisor auto-denied.
+for (const tool of ["subagent", "subagent_manage", "contact_supervisor"]) {
+  const before = prompts;
+  const result = await handler({ toolName: tool, input: {} }, ctx);
+  if (result?.block || prompts !== before) { bad++; console.error(\`session probe: \${tool} prompted=\${prompts !== before} blocked=\${!!result?.block}, expected a silent allow\`); }
 }
 await expect("widechar-probe-cmd " + "界".repeat(100), true);
 for (const line of lastComponent.render(40)) {

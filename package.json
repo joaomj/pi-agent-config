@@ -42,6 +42,7 @@
       "extensions/duplicate-guard.ts",
       "extensions/permission-policy.ts",
       "extensions/permission-gate.ts",
+      "extensions/subagent-trust-guard.ts",
       "extensions/proton-pass-placeholders.ts",
       "extensions/foreground-limit.ts",
       "extensions/git-no-editor.ts",
