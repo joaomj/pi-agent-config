@@ -72,37 +72,55 @@ start "${mig}"
 jq -e '.permission.bash["my-router *"] == "deny"' "${mig}/extensions/permission-gate/local.json" > /dev/null || fail "the former add-on's local rule was not adopted"
 [[ "$(jq -c '.permission.bash["git commit*"] // "absent"' "${mig}/extensions/permission-gate/local.json")" == '"absent"' ]] || fail "migration kept the commit-asking rule"
 
-# The gate judges what a shell or interpreter would actually run, not just
-# the outer command name: a `-c` payload is judged on its own, a quoted
-# `<<EOF` starts no here-doc (so the next line is a real command), an
-# unterminated here-doc fails closed, and a bare relative credential path
-# is judged like the absolute path it names. Cases that need several
-# lines cannot live in permission-probes.tsv.
+# The gate judges what a shell or interpreter would actually run. Every
+# single-line probe in scripts/permission-probes.tsv (including rows that
+# force the fallback splitter) runs here through checkPermission on every
+# PR; multi-line here-doc cases that cannot live in TSV run beside them.
 cat > "${work}/gate-probe.ts" <<EOF
+import { readFileSync } from "node:fs";
 import gate from "${repo_root}/extensions/permission-gate.ts";
 gate({ on() {} } as never);
 const service = (globalThis as any)[Symbol.for("@joaomj/pi-agent-config:permission-gate")];
+// Single-line policy probes live in permission-probes.tsv and run below.
+// Only cases TSV cannot express (multi-line shell text) sit inline here.
 const cases: [string, string][] = [
-  ["deny", 'echo "cat <<EOF"\ngh auth token'],
+  ["deny", "echo \"cat <<EOF\"\ngh auth token"],
   ["deny", "echo 'x <<EOF'\nprintenv"],
   ["allow", "cat <<EOF\nhi there\nEOF"],
   ["ask", "cat <<EOF\nhi there"],
-  ["deny", 'bash -c "gh auth token"'],
-  ["deny", "cat <(gh auth token)"],
-  ["deny", "cat .aws/credentials"],
-  ["deny", "cat .ssh/config"],
-  ["deny", "{ cat; } < ~/.aws/credentials"],
-  ["deny", "( cat ) < .aws/credentials"],
-  ["deny", 'for f in ~/.aws/credentials; do cat "\$f"; done'],
-  ["deny", "{ echo data; } > .env"],
-  ["deny", "{ echo hi; } > /dev/tcp/169.254.169.254/80"],
-  ["deny", "case ~/.ssh/config in *) echo ok ;; esac"],
-  ["deny", "[[ -f ~/.ssh/config ]] && echo ok"],
 ];
+for (const row of readFileSync("${repo_root}/scripts/permission-probes.tsv", "utf8").split("\n")) {
+  if (!row || row.startsWith("#")) continue;
+  const tab = row.indexOf("\t");
+  cases.push([row.slice(0, tab), row.slice(tab + 1)]);
+}
 let bad = 0;
 for (const [expected, command] of cases) {
   const got = service.checkPermission("bash", command).state;
   if (got !== expected) { bad++; console.error(\`gate probe: expected \${expected}, got \${got}: \${JSON.stringify(command)}\`); }
+}
+// Non-bash tools other than the file tools are judged on the "mcp" surface
+// (permission-gate.ts surfaceByTool): the shipped allow rules for the
+// subagent tools and contact_supervisor must live there, where the gate
+// looks. A top-level permission.<tool> rule is never read.
+for (const tool of ["subagent", "subagent_manage", "contact_supervisor"]) {
+  const got = service.checkPermission("mcp", tool).state;
+  if (got !== "allow") { bad++; console.error(\`gate probe: expected allow on mcp surface for \${tool}, got \${got}\`); }
+}
+// The shipped policy allows by default, so an unknown MCP tool runs; the
+// writes other people can see (GitHub PR/issue creation, lowercase
+// Jira/Confluence servers) still ask, and their reads still allow.
+for (const [tool, expected] of [
+  ["some_unknown_tool", "allow"],
+  ["mcp__github__create_pull_request", "ask"],
+  ["mcp__github__create_issue", "ask"],
+  ["mcp__jira__create_issue", "ask"],
+  ["mcp__confluence__update_page", "ask"],
+  ["mcp__github__get_issue", "allow"],
+  ["mcp__jira__get_issue", "allow"],
+] as [string, string][]) {
+  const got = service.checkPermission("mcp", tool).state;
+  if (got !== expected) { bad++; console.error(\`gate probe: mcp \${tool} expected \${expected}, got \${got}\`); }
 }
 process.exit(bad ? 1 : 0);
 EOF
@@ -183,6 +201,14 @@ for (const line of lastComponent.render(40)) {
     console.error("session probe: prompt line exceeds render width (" + visibleWidth(line) + " > 40): " + line.slice(0, 60));
   }
 }
+// The subagent tools and contact_supervisor run without opening a prompt:
+// parents would otherwise be asked on every launch, and a child (no UI)
+// would have contact_supervisor auto-denied.
+for (const tool of ["subagent", "subagent_manage", "contact_supervisor"]) {
+  const before = prompts;
+  const result = await handler({ toolName: tool, input: {} }, ctx);
+  if (result?.block || prompts !== before) { bad++; console.error(\`session probe: \${tool} prompted=\${prompts !== before} blocked=\${!!result?.block}, expected a silent allow\`); }
+}
 await expect("yarn install " + "界".repeat(100), true);
 for (const line of lastComponent.render(40)) {
   if (visibleWidth(line) > 40) {
@@ -208,4 +234,4 @@ PI_CODING_AGENT_DIR="${work}/gate-session" "${jiti}" "${work}/gate-session-probe
 if ((failures > 0)); then
   exit 1
 fi
-echo "OK: new account, second start, hand-made policy, later edit, former add-on migration, gate shell-payload probes, and session-approval probes"
+echo "OK: new account, second start, hand-made policy, later edit, former add-on migration, shipped bash/MCP policy probes, and session-approval probes"

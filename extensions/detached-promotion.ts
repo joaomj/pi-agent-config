@@ -313,6 +313,27 @@ type Spawned = {
   deadlineAt: number;
 };
 
+/**
+ * Whether this session is a `pi-lean-sub` child: its transcript lives under
+ * `<cwd>/.pi/subagents/sessions/`. Children have no `job_output` in their
+ * allowlist and nobody left to report a completion to — a promoted job
+ * there only outlives its worker. Promotion is disabled in children
+ * (foreground calls are bounded at the limit instead), and see the
+ * try/catch in `watchJob`: a disposed child's runner is invalidated
+ * without `session_shutdown`, so a surviving timer must never throw.
+ */
+function isChildSession(ctx: any): boolean {
+  try {
+    const file = ctx?.sessionManager?.getSessionFile?.() as string | undefined;
+    if (!file) return false;
+    const parts = file.split(/[\\/]/);
+    const i = parts.lastIndexOf(".pi");
+    return i >= 0 && parts[i + 1] === "subagents" && parts[i + 2] === "sessions";
+  } catch {
+    return false;
+  }
+}
+
 /** Identity of the session behind `ctx`: its id and, when persisted, its canonical session-file path. */
 type SessionOwner = { sessionId?: string; sessionFile?: string };
 
@@ -396,7 +417,12 @@ export default function (pi: ExtensionAPI) {
       }
       if (entry.status !== undefined && isTerminal(entry.status)) {
         watched.delete(id);
-        if (!watch.suppress) reportJob(entry);
+        // pi.sendMessage throws once this session's runner is invalidated
+        // (a lean-sub child disposed without session_shutdown). A bare
+        // timer callback must never take the parent process down with it.
+        try {
+          if (!watch.suppress) reportJob(entry);
+        } catch {}
         return;
       }
       watch.timer = setTimeout(poll, BACKOFF_MS[Math.min(step++, BACKOFF_MS.length - 1)]);
@@ -566,6 +592,8 @@ export default function (pi: ExtensionAPI) {
     waitFor?: string;
     matched?: boolean;
     by?: "timer" | "shortcut" | "waitFor";
+    /** Child session: never promote; a foreground call still running at the limit is killed. */
+    bounded?: boolean;
   };
 
   function operations(run: Run) {
@@ -668,7 +696,7 @@ export default function (pi: ExtensionAPI) {
             }
           }
           function promote(by: "timer" | "shortcut" | "waitFor" = "timer") {
-            if (done || killing) return;
+            if (done || killing || run.bounded) return;
             check();
             if (done || killing || terminalStatus !== undefined) return;
             pump();
@@ -680,7 +708,9 @@ export default function (pi: ExtensionAPI) {
           foreground.add(handle);
           if (timeout !== undefined)
             timeoutTimer = setTimeout(() => void killAndClean(new Error(`timeout:${timeout}`)), timeout * 1000);
-          promoteTimer = setTimeout(() => promote("timer"), limitMs());
+          else if (run.bounded)
+            timeoutTimer = setTimeout(() => void killAndClean(new Error(`timeout:${limitMs() / 1000}`)), limitMs());
+          if (!run.bounded) promoteTimer = setTimeout(() => promote("timer"), limitMs());
           if (signal?.aborted) void killAndClean(new Error("aborted"));
           else signal?.addEventListener("abort", onAbort, { once: true });
         });
@@ -755,8 +785,14 @@ export default function (pi: ExtensionAPI) {
       if (params.waitFor !== undefined && params.background)
         throw new Error("waitFor applies to foreground calls: drop `background: true`, or drop `waitFor`.");
       if (params.waitFor === "") throw new Error("waitFor must not be empty.");
+      // A lean-sub child cannot receive a job completion (its allowlist has
+      // no job_output and it is disposed when its turn ends), so jobs never
+      // start there: background and waitFor degrade to a bounded foreground
+      // call that is killed at the limit instead of promoted.
+      const child = isChildSession(ctx);
+      const waitFor = child ? undefined : params.waitFor;
 
-      if (params.background) {
+      if (params.background && !child) {
         const cap = deadlineSeconds();
         const deadlineSec = params.timeout !== undefined ? Math.min(params.timeout, cap) : cap;
         const spawned = await spawnJob(params.command, ctx.cwd, undefined, deadlineSec, sessionOwnerOf(ctx));
@@ -777,7 +813,8 @@ export default function (pi: ExtensionAPI) {
       }
 
       const run: Run = {
-        waitFor: params.waitFor,
+        waitFor,
+        bounded: child,
         matched: false,
         owner: sessionOwnerOf(ctx),
         // A longer timeout becomes the job's deadline, as with background:true.
@@ -790,8 +827,8 @@ export default function (pi: ExtensionAPI) {
       } catch (error) {
         if (error instanceof Error) {
           error.message = sanitize(error.message);
-          if (params.waitFor !== undefined && !run.matched)
-            error.message += `\n\n"${params.waitFor}" never appeared in the output.`;
+          if (waitFor !== undefined && !run.matched)
+            error.message += `\n\n"${waitFor}" never appeared in the output.`;
         }
         throw error;
       }
@@ -843,13 +880,13 @@ export default function (pi: ExtensionAPI) {
         };
       }
 
-      if (params.waitFor !== undefined && !run.matched) {
+      if (waitFor !== undefined && !run.matched) {
         const last = result.content.findLastIndex((part: any) => part.type === "text");
         if (last >= 0) {
           result = {
             ...result,
             content: result.content.map((part: any, i: number) =>
-              i === last ? { ...part, text: `${part.text}\n\n"${params.waitFor}" never appeared in the output.` } : part,
+              i === last ? { ...part, text: `${part.text}\n\n"${waitFor}" never appeared in the output.` } : part,
             ),
           };
         }

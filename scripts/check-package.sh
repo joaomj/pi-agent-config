@@ -4,12 +4,12 @@
 # extension fails, the shared rules reach the model request exactly once, and
 # a bash call with a long `timeout` still passes the permission check.
 #
-# With --release it also checks the release-only items: the shipped bash
-# policy decides each row of scripts/permission-probes.tsv as expected, the
-# user-browser skill runs the pinned browse CLI, a second package entry trips
-# the duplicate guard, no shipped skill has unparseable frontmatter, the
-# npm tarball contains the root files extensions read at runtime at startup
-# (AGENTS.md for shared-rules; a git install would not catch a missing one),
+# With --release it also checks the release-only items: the user-browser
+# skill runs the pinned browse CLI, a second package entry and
+# a project-scoped separate pi-subagents entry trip the duplicate guard, no
+# shipped skill has unparseable frontmatter, the npm tarball contains the
+# root files extensions read at runtime at startup (AGENTS.md for
+# shared-rules; a git install would not catch a missing one),
 # and a tarball installed the way Pi installs npm packages -- dependencies
 # hoisted to the installer's root, not inside this package -- still has
 # every extension path package.json points at (the bundled pi-fff and
@@ -44,8 +44,11 @@ commit="$(git -C "${repo_root}" rev-parse --verify "${1:-HEAD}^{commit}")"
   || note "Uncommitted changes are not checked; checking ${commit:0:7}"
 
 work="$(mktemp -d)"
+# The canary sits beside ${work}, reached through `..`: a plain /tmp path is
+# now an allowed delete target, so it would not prove the gate stopped `rm`.
+canary="${work}/../$(basename "${work}")-canary"
 server_pid=""
-cleanup() { [[ -n "${server_pid}" ]] && kill "${server_pid}" 2>/dev/null; rm -rf "${work}"; }
+cleanup() { [[ -n "${server_pid}" ]] && kill "${server_pid}" 2>/dev/null; rm -rf "${work}"; rm -f "${canary}"; }
 trap cleanup EXIT
 
 # Pi accepts only https and ssh git URLs, so a git rewrite points a fake host
@@ -98,33 +101,11 @@ const server = http.createServer((req, res) => {
 });
 server.listen(0, "127.0.0.1", () => writeFileSync(portFile, String(server.address().port)));
 EOF
-touch "${work}/canary"
-node "${work}/server.mjs" "${work}/request.json" "${work}/port" "${work}/canary" &
+touch "${canary}"
+node "${work}/server.mjs" "${work}/request.json" "${work}/port" "${canary}" &
 server_pid=$!
 for _ in $(seq 50); do [[ -s "${work}/port" ]] && break; sleep 0.1; done
 [[ -s "${work}/port" ]] || die "the recording server did not start"
-
-# The probe asks the gate's published checkPermission to decide each row
-# of the shipped policy, exactly as the gate itself decides.
-git -C "${repo_root}" show "${commit}:scripts/permission-probes.tsv" > "${work}/probes.tsv"
-cat > "${work}/probe.ts" <<EOF
-import { readFileSync, writeFileSync } from "node:fs";
-export default function (pi: any) {
-  let done = false;
-  pi.on("tool_call", async (_event: any, _ctx: any) => {
-    if (done) return;
-    done = true;
-    const service = (globalThis as any)[Symbol.for("@joaomj/pi-agent-config:permission-gate")];
-    const rows = readFileSync("${work}/probes.tsv", "utf8").split("\\n").filter((l) => l && !l.startsWith("#"));
-    const out = rows.map((row) => {
-      const [expected, command] = row.split("\\t");
-      const result = service?.checkPermission("bash", command);
-      return [expected, result?.state ?? "no-service", command, result?.matchedPattern ?? ""].join("\\t");
-    });
-    writeFileSync("${work}/probes.out", out.join("\\n") + "\\n");
-  });
-}
-EOF
 
 cat > "${work}/provider.ts" <<EOF
 export default function (pi: any) {
@@ -137,15 +118,10 @@ export default function (pi: any) {
 EOF
 
 note "Starting Pi with the package"
-(cd "${work}" && pi --no-session -e "${work}/provider.ts" -e "${work}/probe.ts" --model check/m -p "hi") > "${work}/run.log" 2>&1 || true
+(cd "${work}" && pi --no-session -e "${work}/provider.ts" --model check/m -p "hi") > "${work}/run.log" 2>&1 || true
 [[ -s "${work}/request.json" ]] || { cat "${work}/run.log" >&2; die "Pi sent no model request"; }
-[[ -e "${work}/canary" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load permission-gate before foreground-limit in package.json"
+[[ -e "${canary}" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load permission-gate before foreground-limit in package.json"
 
-if (( FULL )); then
-[[ -s "${work}/probes.out" ]] || die "the permission probes did not run"
-awk -F'\t' '$1 != $2 { bad = 1; printf "permission probe: expected %s, got %s (rule %s): %s\n", $1, $2, $4, $3 > "/dev/stderr" } END { exit bad }' "${work}/probes.out" \
-  || die "the shipped bash policy decided a probe in scripts/permission-probes.tsv differently"
-fi
 
 installed="$(dirname "$(find "${PI_CODING_AGENT_DIR}" -path '*/pi-agent-config/package.json' -not -path '*/node_modules/*' | head -n 1)")"
 node -e '
@@ -185,6 +161,39 @@ cp "${work}/settings.json.before-dup" "${dup_settings}"
 grep -qiF "configured more than once" <<<"${dup_out}" || die "duplicate-guard did not fire on a second entry"
 grep -qiF "pi remove '${repo_root}'" <<<"${dup_out}" \
   || die "duplicate-guard error does not name the pi remove command for the extra entry"
+
+# A separate pi-subagents entry (a stub local package with that name, so Pi
+# loads nothing from it) also registers "subagent", which this package now
+# bundles; the guard must name it and its removal command, not Pi's
+# tool-conflict error. The stub stays out of the restored settings.
+mkdir -p "${work}/stub-pi-subagents"
+printf '{\n  "name": "pi-subagents",\n  "version": "0.0.0",\n  "type": "module",\n  "pi": {"extensions": ["./index.ts"]}\n}\n' > "${work}/stub-pi-subagents/package.json"
+printf 'export default function () {}\n' > "${work}/stub-pi-subagents/index.ts"
+node - "${dup_settings}" "${work}/stub-pi-subagents" <<'NODEEOF'
+import { readFileSync, writeFileSync } from "node:fs";
+const [settingsPath, extra] = process.argv.slice(2);
+const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+settings.packages = [...(settings.packages ?? []), extra];
+writeFileSync(settingsPath, `${JSON.stringify(settings)}\n`);
+NODEEOF
+sub_out="$(cd "${work}" && pi --no-session -p "hi" 2>&1 || true)"
+cp "${work}/settings.json.before-dup" "${dup_settings}"
+grep -qiF 'also registers the "subagent" tool' <<<"${sub_out}" || die "duplicate-guard did not fire on a separate pi-subagents entry"
+grep -qiF "pi remove '${work}/stub-pi-subagents'" <<<"${sub_out}" \
+  || die "duplicate-guard error does not name the pi remove command for the pi-subagents entry"
+
+# The same separate entry installed at project scope: Pi stores project npm
+# packages under <cwd>/.pi/npm/node_modules and the entry in
+# <cwd>/.pi/settings.json, so the guard must look there (with the -l removal
+# form), not only in the user agent dir.
+mkdir -p "${work}/proj/.pi/npm/node_modules/pi-subagents"
+printf '{\n  "name": "pi-subagents",\n  "version": "0.0.0"\n}\n' > "${work}/proj/.pi/npm/node_modules/pi-subagents/package.json"
+printf '{"packages":["npm:pi-subagents"]}\n' > "${work}/proj/.pi/settings.json"
+proj_out="$(cd "${work}/proj" && pi --no-session -p "hi" 2>&1 || true)"
+rm -rf "${work}/proj/.pi"
+grep -qiF 'also registers the "subagent" tool' <<<"${proj_out}" || die "duplicate-guard did not fire on a project-scoped pi-subagents entry"
+grep -qiF "pi remove -l 'npm:pi-subagents'" <<<"${proj_out}" \
+  || die "duplicate-guard error does not name the pi remove -l command for the project pi-subagents entry"
 
 # No skill may ship with frontmatter Pi cannot parse; Pi warns at startup and
 # drops the skill instead of failing the run. Validate the installed skills
@@ -236,7 +245,7 @@ const system = request.messages.filter((m) => m.role === "system" || m.role === 
 const tools = (request.tools ?? []).map((t) => t.function?.name ?? t.name);
 const rule = readFileSync(rulesPath, "utf8").split("\n").find((line) => line.startsWith("1. **"));
 const failures = [];
-for (const tool of ["bash", "job_output", "job_tasks", "job_kill", "fffind", "ffgrep", "codemode_kill"]) {
+for (const tool of ["bash", "job_output", "job_tasks", "job_kill", "fffind", "ffgrep", "codemode_kill", "subagent", "subagent_manage"]) {
   if (!tools.includes(tool)) failures.push(`tool ${tool} is missing`);
 }
 for (const line of log.split("\n")) {
@@ -384,5 +393,5 @@ if (!search.value.items.some((item) => item.relativePath.endsWith("needle.txt"))
 }
 console.log("OK (release): bundled search code loads its native library from the copies installed next to the npm-installed copy (foreign-packed tarball simulation)");
 EOF
-  echo "OK (release): permission probes match, pinned browse CLI runs, duplicate-guard names the entries to remove, skill frontmatter parses, npm tarball contains runtime-read files"
+  echo "OK (release): pinned browse CLI runs, duplicate-guard names the entries to remove, skill frontmatter parses, npm tarball contains runtime-read files"
 fi

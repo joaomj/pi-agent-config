@@ -90,8 +90,11 @@ My rules, prompt templates, skills, and extensions for the
   synthesis) keeps findings attached to the right lens. It hardcodes no
   models: on first use it asks which of the user's scoped models should
   work and synthesize, and saves the choices in a local `swarm.json`
-  (one per machine, easy to edit or delete). It uses [`@pi-plugins/subagent`](https://www.npmjs.com/package/@pi-plugins/subagent),
-  which this package bundles, as [Extensions in use](docs/extensions.md#subagents)
+  (one per machine, easy to edit or delete). Workers run in the
+  background: launches return at once and a completion wake resumes the
+  session, so the main conversation stays responsive. It uses
+  [`pi-lean-sub`](https://www.npmjs.com/package/pi-lean-sub), which this
+  package bundles, as [Extensions in use](docs/extensions.md#subagents)
   describes. A swarm runs only when you type `/swarm`.
 
 The package does not change your providers, models, or MCP servers. It does
