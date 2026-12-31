@@ -1,7 +1,8 @@
 name: CI
 
 # Cheap deterministic checks only: lint, typecheck, package extension paths,
-# the permission-policy config checks, and eval seed sanity (no model calls).
+# the permission-policy and swarm trust-guard checks, and eval seed sanity
+# (no model calls).
 # scripts/check-package.sh runs at release time via scripts/release.sh; the
 # other scripts/check-*.sh stay manual.
 
@@ -48,5 +49,7 @@ jobs:
         run: shellcheck --severity=error scripts/*.sh evals/run.sh evals/tasks/*/setup.sh evals/tasks/*/check.sh ci/ai-review/*.sh
       - name: Permission policy config checks
         run: scripts/check-permission-policy.sh
+      - name: Swarm subagent trust guard checks
+        run: scripts/check-subagent-trust-guard.sh
       - name: Eval tasks fail on their seeds
         run: evals/run.sh --list

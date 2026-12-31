@@ -6,11 +6,14 @@
  *
  * - The shipped policy (`permissions/permission-gate.json`, merged over the
  *   account's `local.json` by `permission-policy.ts` into `config.json`)
- *   decides by last matching pattern per surface. The default is **ask**:
- *   a surface or command no rule matches prompts. Broad allow rules sit
- *   early in the shipped bash rules, denies and asks after them, and narrow
+ *   decides by last matching pattern per surface. The default is **allow**:
+ *   a surface or command no rule matches runs without a prompt. The shipped
+ *   bash rules therefore list only the exceptions: denies for destructive
+ *   or credential-exposing actions, asks for actions others can see (push,
+ *   merge, PR and issue writes, cloud changes) and for installs (package
+ *   managers, a shell fed from stdin such as `curl ... | sh`), and narrow
  *   allow exceptions last, so e.g. commits are silent while `git add -A`
- *   is denied and `chmod +x` is allowed but other `chmod` asks.
+ *   is denied and `chmod +x` is allowed but other `chmod` is denied.
  * - Bash commands are read with a real shell parser (`unbash`, the same
  *   approach pi-guard uses): every command the shell would run — in
  *   chains, pipelines, substitutions, loops and conditionals — is a unit,
@@ -19,14 +22,17 @@
  *   parser rejects the command does the older hand splitter (top-level
  *   `&&`, `||`, `;`, `|`, `|&`, background `&`; a redirection's `&` is not
  *   a separator) take over. Each unit is judged on its own, after stripping leading
- *   assignments and wrappers (`env FOO=1`, `time`, `timeout 30`, `nice`)
- *   and `git` global options (`git -C <dir> push` judges as `git push`).
+ *   assignments and wrappers (`env`, `exec`, `nohup`, `time`, `timeout`,
+ *   `nice`, `stdbuf`, token-based so `/usr/bin/env` and `env -S` judge the
+ *   underlying command, and unknown wrapper options ask) and CLI global
+ *   options (`git -C <dir> push`, `kubectl -n <ns> delete`, `gh -R o/r pr create`).
  *   Command substitutions (including process substitutions) are judged
  *   too, as is the payload of `bash -c <payload>`: the payload is judged
  *   as its own command instead of inheriting the shell's blanket allow.
  *   Units that hand a command to another program without the gate seeing
- *   it as a unit — `find -exec`, awk `system(`, sed's `e` command — ask
- *   rather than inherit a blanket allow. Path arguments (including
+ *   it as a unit — `find -exec`, awk `system(`, sed's `e` command, `xargs`,
+ *   `setsid`, `flock`, `watch`, `git -c alias` invocations — ask rather
+ *   than inherit a blanket allow, and `eval` payloads are judged too. Path arguments (including
  *   redirect targets) are judged against the `path` rules, resolving
  *   relative paths against the working directory, so a credential file
  *   named anywhere in a command is denied whatever the command is.
@@ -142,13 +148,13 @@ function ruleState(rule: Rule, pattern: string): GateCheck {
     : { state: rule.action, matchedPattern: pattern, reason: rule.reason };
 }
 
-/** Last matching pattern in a rule map wins; no match is the default: ask. */
+/** Last matching pattern in a rule map wins; no match is the default: allow. */
 function matchMap(rules: Rules | undefined, values: string[]): GateCheck {
   let found: GateCheck | undefined;
   for (const [pattern, rule] of Object.entries(rules ?? {})) {
     if (values.some((value) => glob(pattern).test(value))) found = ruleState(rule, pattern);
   }
-  return found ?? { state: "ask", matchedPattern: "*" };
+  return found ?? { state: "allow", matchedPattern: "*" };
 }
 
 /** A surface entry as a rule map, unless it is one bare rule for the whole surface. */
@@ -177,7 +183,7 @@ function matchSurface(policy: Policy, surface: string, value: string): GateCheck
   const starMap = asMap(star);
   if (starMap) return matchMap(starMap, [value]);
   if (star) return ruleState(star as Rule, "*");
-  return { state: "ask", matchedPattern: "*" };
+  return { state: "allow", matchedPattern: "*" };
 }
 
 /** Expand a leading `~/` or `~` for path matching, keeping the raw form too. */
@@ -353,43 +359,319 @@ function tokenize(text: string): string[] {
   return tokens;
 }
 
-const GIT_ARG_OPTIONS = new Set(["-C", "-c", "--config-env", "--git-dir", "--namespace", "--super-prefix", "--work-tree"]);
+const GIT_ARG_OPTIONS = new Set(["-C", "-c", "--config-env", "--git-dir", "--namespace", "--super-prefix", "--work-tree", "--exec-path", "--html-path", "--man-path", "--info-path"]);
 
-/** Leading assignments and transparent wrappers stripped, quoting intact. */
-function stripWrappers(raw: string): string {
-  let text = raw.trim();
-  for (;;) {
-    const next = text
-      .replace(/^[A-Za-z_][A-Za-z0-9_]*=\S+\s+/, "")
-      .replace(/^env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+/, "")
-      .replace(/^command\s+/, "")
-      .replace(/^time\s+/, "")
-      .replace(/^nice\s+(?:-n\s+\S+\s+|--adjustment=\S+\s+)?/, "")
-      .replace(/^timeout\s+(?:--signal=\S+\s+|-\S+\s+|\S+\s+)+?(?=[A-Za-z_\/])/, "")
-      .replace(/^stdbuf\s+-\S+\s+/, "");
-    if (next === text) break;
-    text = next.trim();
-  }
-  return text;
+/** Drop one pair of parentheses wrapping the whole unit, if present. */
+function unwrapParens(text: string): string {
+  const trimmed = text.trim();
+  return trimmed.startsWith("(") && matchingParen(trimmed, 0) === trimmed.length - 1 ? trimmed.slice(1, -1).trim() : trimmed;
 }
 
-/** Normalize one unit for matching: wrappers and `git` global options removed. */
-function normalizeUnit(raw: string): string {
-  const text = stripWrappers(raw);
-  const tokens = tokenize(text.replace(/^\((.*)\)$/, "$1"));
-  if (tokens.length === 0) return "";
+const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const ENV_ARG_LONG = new Set(["--chdir", "--unset", "--file", "--argv0"]);
+const ENV_BOOL_LONG = new Set([
+  "--ignore-environment", "--null", "--debug", "--list-signal-handling",
+  "--ignore-signal", "--default-signal", "--block-signal",
+]);
+const TIMEOUT_BOOL_LONG = new Set(["--foreground", "--preserve-status", "--verbose", "--help", "--version"]);
+const TIMEOUT_ARG_LONG = new Set(["--signal", "--kill-after"]);
+
+interface StrippedUnit {
+  /** Remaining argv after leading assignments and transparent wrappers. */
+  tokens: string[];
+  /** A wrapper carried an option we could not parse: caller must fail closed to ask. */
+  wrapperUnknown: boolean;
+}
+
+/**
+ * Strip leading `NAME=VALUE` assignments and transparent command wrappers
+ * (`env`, `timeout`, `nice`, `nohup`, `exec`, `command`, `time`, `stdbuf`),
+ * returning the real command's tokens. Runs on tokens (with executable
+ * basenames matched, so `/usr/bin/env` strips too) and uses explicit
+ * boolean-vs-operand option tables: an unknown option sets `wrapperUnknown`
+ * so the unit asks rather than returning an unmatched string that inherits
+ * allow. `env -S`/`--split-string` words are spliced back into `env`'s own
+ * argument stream and parsing continues there, exactly as real `env` does
+ * (`env -S "-i" gh auth token` strips `-i` and judges `gh auth token`).
+ * An `env` invocation left with no command returns `["env"]` so the secret-
+ * printing deny rule fires (except `env --help`/`--version`).
+ */
+function stripWrappers(raw: string): StrippedUnit {
+  let tokens = tokenize(unwrapParens(raw));
+  for (;;) {
+    if (tokens.length === 0) return { tokens: [], wrapperUnknown: false };
+    if (ENV_ASSIGN.test(tokens[0])) {
+      if (tokens.length === 1) return { tokens, wrapperUnknown: false };
+      tokens = tokens.slice(1);
+      continue;
+    }
+    const head = basename(tokens[0]);
+    const rest = tokens.slice(1);
+    if (head === "env") {
+      const args = [...rest];
+      let j = 0, splices = 0, helpFlag: string | undefined, sawEnd = false;
+      while (j < args.length) {
+        const t = args[j];
+        if (sawEnd || !t.startsWith("-") || t === "-") {
+          if (ENV_ASSIGN.test(t)) { j++; continue; }
+          break;
+        }
+        if (t === "--") { sawEnd = true; j++; continue; }
+        if (t.startsWith("--")) {
+          const eq = t.indexOf("=");
+          const name = eq >= 0 ? t.slice(0, eq) : t;
+          const attached = eq >= 0 ? t.slice(eq + 1) : undefined;
+          if (name === "--split-string") {
+            if (splices++ > 16) return { tokens: ["env", ...args], wrapperUnknown: true };
+            const value = attached !== undefined ? attached : args[j + 1];
+            if (value === undefined) return { tokens: ["env", ...args], wrapperUnknown: true };
+            args.splice(j, attached !== undefined ? 1 : 2, ...tokenize(value));
+            continue; // re-examine args[j]: split words enter env's own argv stream
+          }
+          if (ENV_ARG_LONG.has(name)) {
+            if (attached !== undefined) j++;
+            else if (args[j + 1] !== undefined) j += 2;
+            else return { tokens: ["env", ...args], wrapperUnknown: true };
+            continue;
+          }
+          if (name === "--help" || name === "--version") { helpFlag = name; j++; continue; }
+          if (ENV_BOOL_LONG.has(name)) { j++; continue; }
+          return { tokens: ["env", ...args], wrapperUnknown: true };
+        }
+        // Short cluster: bools i0vhV; value-taking uCfaS (attached or next arg).
+        let consumedNext = false, spliced = false, bad = false;
+        for (let k = 1; k < t.length; k++) {
+          const ch = t[k];
+          if ("i0vhV".includes(ch)) continue;
+          if ("uCfaS".includes(ch)) {
+            const attached = t.slice(k + 1);
+            if (attached) {
+              if (ch === "S") {
+                if (splices++ > 16) return { tokens: ["env", ...args], wrapperUnknown: true };
+                args.splice(j, 1, ...tokenize(attached));
+                spliced = true;
+              }
+            } else {
+              const value = args[j + 1];
+              if (value === undefined) { bad = true; break; }
+              if (ch === "S") {
+                if (splices++ > 16) return { tokens: ["env", ...args], wrapperUnknown: true };
+                args.splice(j, 2, ...tokenize(value));
+                spliced = true;
+              } else consumedNext = true;
+            }
+            break; // operand consumed rest of token or next arg
+          }
+          bad = true;
+          break;
+        }
+        if (bad) return { tokens: ["env", ...args], wrapperUnknown: true };
+        if (spliced) continue;
+        j += consumedNext ? 2 : 1;
+      }
+      const command = args.slice(j);
+      if (command.length === 0) return { tokens: helpFlag ? ["env", helpFlag] : ["env"], wrapperUnknown: false };
+      tokens = command;
+      continue;
+    }
+    if (head === "timeout") {
+      let j = 0, endOfOpts = false, helpFlag: string | undefined;
+      while (j < rest.length) {
+        const t = rest[j];
+        if (t === "--" && !endOfOpts) { endOfOpts = true; j++; continue; }
+        if (endOfOpts || !t.startsWith("-") || t === "-") break;
+        if (t.startsWith("--")) {
+          const name = t.split("=")[0];
+          if (TIMEOUT_BOOL_LONG.has(name)) { if (name === "--help" || name === "--version") helpFlag = name; j++; continue; }
+          if (TIMEOUT_ARG_LONG.has(name)) {
+            if (t.includes("=")) j++;
+            else if (rest[j + 1] !== undefined) j += 2;
+            else return { tokens: ["timeout", ...rest], wrapperUnknown: true };
+            continue;
+          }
+          return { tokens: ["timeout", ...rest], wrapperUnknown: true };
+        }
+        let consumedNext = false, bad = false;
+        for (let k = 1; k < t.length; k++) {
+          const ch = t[k];
+          if ("fpvhV".includes(ch)) { if (ch === "h") helpFlag = "-h"; continue; }
+          if (ch === "k" || ch === "s") { if (k === t.length - 1) consumedNext = true; break; }
+          bad = true; break;
+        }
+        if (bad || (consumedNext && rest[j + 1] === undefined)) return { tokens: ["timeout", ...rest], wrapperUnknown: true };
+        j += consumedNext ? 2 : 1;
+      }
+      // Skip the DURATION operand; what follows is the command.
+      if (rest[j] === undefined) return { tokens: helpFlag ? ["timeout", helpFlag] : ["timeout"], wrapperUnknown: false };
+      const command = rest.slice(j + 1);
+      if (command.length === 0) return { tokens: ["timeout"], wrapperUnknown: true }; // `timeout 5` alone runs nothing, but no command judged
+      tokens = command;
+      continue;
+    }
+    if (head === "nice") {
+      let j = 0, endOfOpts = false;
+      while (j < rest.length) {
+        const t = rest[j];
+        if (t === "--" && !endOfOpts) { endOfOpts = true; j++; continue; }
+        if (endOfOpts || !t.startsWith("-") || t === "-") break;
+        if (t === "-n" || t === "--adjustment") {
+          if (rest[j + 1] === undefined) return { tokens: ["nice", ...rest], wrapperUnknown: true };
+          j += 2; continue;
+        }
+        if (/^-n\S+$/.test(t) || /^-\d+$/.test(t) || t.startsWith("--adjustment=")) { j++; continue; }
+        if (t === "--help" || t === "-h" || t === "--version" || t === "-V") { j++; continue; }
+        return { tokens: ["nice", ...rest], wrapperUnknown: true };
+      }
+      if (rest.length === j) return { tokens: ["nice"], wrapperUnknown: false };
+      tokens = rest.slice(j);
+      continue;
+    }
+    if (head === "exec" || head === "nohup" || head === "command" || head === "time" || head === "stdbuf") {
+      let j = 0, endOfOpts = false;
+      const boolFlags: Record<string, string[]> = {
+        exec: ["-c", "-l"], nohup: ["--help", "--version"], command: ["-p", "-v", "-V"], time: ["-p", "--help"], stdbuf: ["--help", "--version"],
+      };
+      const argFlags: Record<string, string[]> = {
+        exec: ["-a"], nohup: [], command: [], time: ["-o", "--output"], stdbuf: ["-i", "--input", "-o", "--output", "-e", "--error"],
+      };
+      const bools = new Set(boolFlags[head]), argOpts = new Set(argFlags[head]);
+      while (j < rest.length) {
+        const t = rest[j];
+        if (t === "--" && !endOfOpts) { endOfOpts = true; j++; continue; }
+        if (endOfOpts || !t.startsWith("-") || t === "-") break;
+        if (t.startsWith("--")) {
+          const name = t.split("=")[0];
+          if (bools.has(name)) { j++; continue; }
+          if (argOpts.has(name)) {
+            if (t.includes("=")) j++;
+            else if (rest[j + 1] !== undefined) j += 2;
+            else return { tokens: [head, ...rest], wrapperUnknown: true };
+            continue;
+          }
+          return { tokens: [head, ...rest], wrapperUnknown: true };
+        }
+        // Short clusters: exec `-cl`, exec `-a NAME` / `-aNAME`.
+        let consumedNext = false, bad = false;
+        for (let k = 1; k < t.length; k++) {
+          const ch = `-${t[k]}`;
+          if (bools.has(ch)) continue;
+          if (argOpts.has(ch)) {
+            if (k < t.length - 1) break; // attached operand
+            consumedNext = true; break;
+          }
+          bad = true; break;
+        }
+        if (bad || (consumedNext && rest[j + 1] === undefined)) return { tokens: [head, ...rest], wrapperUnknown: true };
+        j += consumedNext ? 2 : 1;
+      }
+      if (rest.length === j) return { tokens: [head], wrapperUnknown: false };
+      tokens = rest.slice(j);
+      continue;
+    }
+    return { tokens, wrapperUnknown: false };
+  }
+}
+
+/** Global options per CLI whose subcommand rules sit right after the executable: operand-taking vs boolean. */
+interface CliGlobals { args: Set<string>; bools: Set<string> }
+const CLI_GLOBALS: Record<string, CliGlobals> = {
+  git: {
+    args: GIT_ARG_OPTIONS,
+    bools: new Set(["-p", "--paginate", "--no-pager", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "-h", "--help", "--version"]),
+  },
+  kubectl: {
+    args: new Set(["-n", "--namespace", "--context", "--cluster", "--user", "--server", "-s", "--kubeconfig", "--as", "--as-group", "--as-uid", "--token", "--certificate-authority", "--client-certificate", "--client-key", "--log-level", "--tls-server-name", "--cache-dir", "--password", "--username", "--proxy-url", "--request-timeout", "--v"]),
+    bools: new Set(["-h", "--help", "--insecure-skip-tls-verify", "--alsologtostderr", "--logtostderr"]),
+  },
+  helm: {
+    args: new Set(["-n", "--namespace", "--kubeconfig", "--kube-context", "--kube-ca-file", "--kube-token", "--kube-as-user", "--kube-as-groups", "--kube-api-server", "--burst-limit", "--qps", "--registry-config", "--repository-cache", "--repository-config", "--history-max", "--log-level"]),
+    bools: new Set(["-h", "--help", "--debug"]),
+  },
+  gh: {
+    args: new Set(["-R", "--repo", "--hostname"]),
+    bools: new Set(["-h", "--help", "--version"]),
+  },
+  terraform: {
+    args: new Set(["-chdir"]),
+    bools: new Set(["-help", "--help", "-version", "--version"]),
+  },
+  aws: {
+    args: new Set(["--profile", "--endpoint-url", "--region", "--output", "--cli-connect-timeout", "--cli-read-timeout", "--ca-bundle", "--query", "--user-agent"]),
+    bools: new Set(["--help", "--no-paginate", "--no-sign-request", "--no-verify-ssl", "--debug", "--cli-input-json", "--no-cli-pager"]),
+  },
+};
+
+/**
+ * Index of the subcommand token after leading global options, or -1 when an
+ * unrecognized option could be hiding its operand in `tokens[i + 1]` and the
+ * subcommand cannot be located confidently. An `--opt=value` token is
+ * self-contained and never blocks the scan.
+ */
+function cliSubcommandIndex(tokens: string[], spec: CliGlobals): number {
+  let i = 1;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (token === "--") return i + 1;
+    if (!token.startsWith("-") || token === "-") return i;
+    if (token.includes("=")) { i++; continue; }
+    if (token.startsWith("--")) {
+      if (spec.args.has(token)) { i += 2; continue; }
+      if (spec.bools.has(token)) { i++; continue; }
+      return -1;
+    }
+    if (spec.args.has(token)) { i += 2; continue; }
+    if (spec.bools.has(token)) { i++; continue; }
+    // Attached short operand (`-nprod`, `-Rowner/repo`, `-chdir=dir` handled above).
+    if (token.length > 2 && [...spec.args].some((option) => option.length === 2 && token.startsWith(option))) { i++; continue; }
+    // Boolean short cluster (`-h` style singles combined).
+    const body = token.slice(1);
+    if (body.length > 1 && [...body].every((ch) => spec.bools.has(`-${ch}`))) { i++; continue; }
+    return -1;
+  }
+  return i;
+}
+
+interface NormalizedUnit {
+  /** Command with wrappers and CLI global options removed, for rule matching. */
+  text: string;
+  /** Wrapper-stripped argv with basenamed executable, for shell/executor checks. */
+  tokens: string[];
+  /** Unrecognized wrapper or global option: fail closed to ask. */
+  failClosed: boolean;
+}
+
+/** Normalize one unit: wrappers and CLI global options removed, fail-closed flag kept. */
+function normalizeUnit(raw: string): NormalizedUnit {
+  const stripped = stripWrappers(raw);
+  const tokens = [...stripped.tokens];
+  if (tokens.length === 0) return { text: "", tokens, failClosed: stripped.wrapperUnknown };
   // An absolute or pathed executable judges as its basename.
   if (tokens[0].includes("/")) tokens[0] = basename(tokens[0]);
-  if (tokens[0] === "git") {
-    let i = 1;
-    while (i < tokens.length && tokens[i].startsWith("-") && tokens[i] !== "--") {
-      const token = tokens[i];
-      i += GIT_ARG_OPTIONS.has(token) && !token.includes("=") ? 2 : 1;
+  const spec = CLI_GLOBALS[tokens[0]];
+  if (spec) {
+    const index = cliSubcommandIndex(tokens, spec);
+    if (index < 0) return { text: tokens.join(" "), tokens, failClosed: true };
+    const out = [tokens[0], ...tokens.slice(index)];
+    // `aws s3` accepts AWS global options between the service and its operation
+    // (`aws s3 --region us-east-1 rm ...`); drop them so `aws s3 rm*` matches.
+    if (out[0] === "aws" && out[1] === "s3") {
+      const awsSpec = CLI_GLOBALS.aws;
+      let k = 2, unknown = false;
+      while (k < out.length) {
+        const t = out[k];
+        if (t === "--") { k++; break; }
+        if (!t.startsWith("-") || t === "-") break;
+        if (t.includes("=")) { k++; continue; }
+        if (awsSpec.args.has(t)) { k += 2; continue; }
+        if (awsSpec.bools.has(t)) { k++; continue; }
+        unknown = true; break;
+      }
+      if (unknown) return { text: out.join(" "), tokens, failClosed: true };
+      return { text: [out[0], out[1], ...out.slice(k)].join(" "), tokens, failClosed: stripped.wrapperUnknown };
     }
-    if (tokens[i] === "--") i++;
-    return ["git", ...tokens.slice(i)].join(" ");
+    return { text: out.join(" "), tokens, failClosed: stripped.wrapperUnknown };
   }
-  return tokens.join(" ");
+  return { text: tokens.join(" "), tokens, failClosed: stripped.wrapperUnknown };
 }
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
@@ -483,6 +765,33 @@ function executorAsk(tokens: string[], normalized: string): string | undefined {
     return "awk*system(*";
   if (head === "sed" && sedExecutes(tokens, normalized))
     return "sed*e*";
+  // `xargs`, `setsid`, `flock` and `watch` run a command built from their
+  // arguments/input, which the gate never sees as a unit of its own.
+  if (head === "xargs" || head === "setsid" || head === "flock" || head === "watch")
+    return `${head}*`;
+  // `git -c alias.<sub>=... <sub>` runs the configured alias instead of the
+  // named subcommand: a `!` value is shell code, any other value renames
+  // the subcommand the normalizer sees. Normalization drops `-c`, so ask here.
+  if (head === "git") {
+    const configs: string[] = [];
+    let i = 1;
+    while (i < tokens.length && tokens[i].startsWith("-") && tokens[i] !== "--") {
+      const token = tokens[i];
+      if (token === "-c" || token === "--config-env") { if (tokens[i + 1]) configs.push(tokens[i + 1]); i += 2; continue; }
+      if (token.startsWith("-c") && token.length > 2) { configs.push(token.slice(2)); i++; continue; }
+      if (token.startsWith("--config-env=")) { configs.push(token.slice("--config-env=".length)); i++; continue; }
+      i += GIT_ARG_OPTIONS.has(token) && !token.includes("=") ? 2 : 1;
+    }
+    if (tokens[i] === "--") i++;
+    const subcommand = tokens[i];
+    for (const config of configs) {
+      const eq = config.indexOf("=");
+      if (eq < 0) continue;
+      const key = config.slice(0, eq), value = config.slice(eq + 1);
+      if (/^alias\./i.test(key) && (value.trimStart().startsWith("!") || key.slice("alias.".length) === subcommand))
+        return "git -c alias*";
+    }
+  }
   return undefined;
 }
 
@@ -607,7 +916,7 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
   const seenNormalized = new Set<string>();
   for (let rawIndex = 0; rawIndex < raws.length; rawIndex++) {
     const raw = raws[rawIndex];
-    const normalized = normalizeUnit(raw);
+    const { text: normalized, tokens: rawTokens, failClosed } = normalizeUnit(raw);
     if (!normalized) continue;
     // Scanner-found substitutions are appended after the AST units; only
     // those supplements dedupe, so a command legitimately repeated in
@@ -630,10 +939,14 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
     // Shell options are read from the unit as written, not the normalized
     // form: normalization drops the quotes that group a `-c` payload into
     // one argument, and only that first argument is the shell program.
-    const rawTokens = tokenize(stripWrappers(raw).replace(/^\((.*)\)$/, "$1"));
-    if (rawTokens[0]?.includes("/")) rawTokens[0] = basename(rawTokens[0]);
     const shell = shellCode(rawTokens);
-    if (shell?.kind === "command") {
+    // `eval` runs its joined arguments as shell code, like a shell's `-c` payload.
+    const evalPayload = rawTokens[0] === "eval" && rawTokens.length > 1 ? rawTokens.slice(1).join(" ") : undefined;
+    if (evalPayload !== undefined) {
+      const payloadCheck = bashUnits(policy, evalPayload).overall;
+      const rank = { allow: 0, ask: 1, deny: 2 } as const;
+      if (rank[payloadCheck.state] > rank[unit.check.state]) unit.check = { ...payloadCheck };
+    } else if (shell?.kind === "command") {
       // Strictest decision wins: an explicit outer deny/ask (e.g. an
       // account rule against `-c` shells) is never discarded for an
       // allowed payload, and an asking/denied payload never inherits
@@ -645,7 +958,7 @@ function bashUnits(policy: Policy, command: string): { units: BashUnit[]; overal
       // Executor checks take the quote-aware tokens as written: the
       // normalized form loses the quoting that keeps a sed script with
       // spaces (`'1 e …'`) in one piece.
-      const forcing = shell?.kind === "stdin" ? `${tokens[0]} -s*` : executorAsk(rawTokens, normalized);
+      const forcing = failClosed ? `${tokens[0]} -*` : shell?.kind === "stdin" ? `${tokens[0]} -s*` : executorAsk(rawTokens, normalized);
       if (forcing) unit.check = { state: "ask", matchedPattern: forcing, reason: `This command runs other commands the gate cannot judge (${normalized}); approval asks for them.` };
     }
     // A credential path named anywhere denies (or asks) regardless of the command.

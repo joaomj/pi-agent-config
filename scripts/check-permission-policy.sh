@@ -72,33 +72,28 @@ start "${mig}"
 jq -e '.permission.bash["my-router *"] == "deny"' "${mig}/extensions/permission-gate/local.json" > /dev/null || fail "the former add-on's local rule was not adopted"
 [[ "$(jq -c '.permission.bash["git commit*"] // "absent"' "${mig}/extensions/permission-gate/local.json")" == '"absent"' ]] || fail "migration kept the commit-asking rule"
 
-# The gate judges what a shell or interpreter would actually run, not just
-# the outer command name: a `-c` payload is judged on its own, a quoted
-# `<<EOF` starts no here-doc (so the next line is a real command), an
-# unterminated here-doc fails closed, and a bare relative credential path
-# is judged like the absolute path it names. Cases that need several
-# lines cannot live in permission-probes.tsv.
+# The gate judges what a shell or interpreter would actually run. Every
+# single-line probe in scripts/permission-probes.tsv (including rows that
+# force the fallback splitter) runs here through checkPermission on every
+# PR; multi-line here-doc cases that cannot live in TSV run beside them.
 cat > "${work}/gate-probe.ts" <<EOF
+import { readFileSync } from "node:fs";
 import gate from "${repo_root}/extensions/permission-gate.ts";
 gate({ on() {} } as never);
 const service = (globalThis as any)[Symbol.for("@joaomj/pi-agent-config:permission-gate")];
+// Single-line policy probes live in permission-probes.tsv and run below.
+// Only cases TSV cannot express (multi-line shell text) sit inline here.
 const cases: [string, string][] = [
-  ["deny", 'echo "cat <<EOF"\ngh auth token'],
+  ["deny", "echo \"cat <<EOF\"\ngh auth token"],
   ["deny", "echo 'x <<EOF'\nprintenv"],
   ["allow", "cat <<EOF\nhi there\nEOF"],
   ["ask", "cat <<EOF\nhi there"],
-  ["deny", 'bash -c "gh auth token"'],
-  ["deny", "cat <(gh auth token)"],
-  ["deny", "cat .aws/credentials"],
-  ["ask", "cat .ssh/config"],
-  ["deny", "{ cat; } < ~/.aws/credentials"],
-  ["deny", "( cat ) < .aws/credentials"],
-  ["deny", 'for f in ~/.aws/credentials; do cat "\$f"; done'],
-  ["deny", "{ echo data; } > .env"],
-  ["deny", "{ echo hi; } > /dev/tcp/169.254.169.254/80"],
-  ["ask", "case ~/.ssh/config in *) echo ok ;; esac"],
-  ["ask", "[[ -f ~/.ssh/config ]] && echo ok"],
 ];
+for (const row of readFileSync("${repo_root}/scripts/permission-probes.tsv", "utf8").split("\n")) {
+  if (!row || row.startsWith("#")) continue;
+  const tab = row.indexOf("\t");
+  cases.push([row.slice(0, tab), row.slice(tab + 1)]);
+}
 let bad = 0;
 for (const [expected, command] of cases) {
   const got = service.checkPermission("bash", command).state;
@@ -112,7 +107,21 @@ for (const tool of ["subagent", "subagent_manage", "contact_supervisor"]) {
   const got = service.checkPermission("mcp", tool).state;
   if (got !== "allow") { bad++; console.error(\`gate probe: expected allow on mcp surface for \${tool}, got \${got}\`); }
 }
-if (service.checkPermission("mcp", "some_unknown_tool").state !== "ask") { bad++; console.error("gate probe: unknown mcp tool must still ask"); }
+// The shipped policy allows by default, so an unknown MCP tool runs; the
+// writes other people can see (GitHub PR/issue creation, lowercase
+// Jira/Confluence servers) still ask, and their reads still allow.
+for (const [tool, expected] of [
+  ["some_unknown_tool", "allow"],
+  ["mcp__github__create_pull_request", "ask"],
+  ["mcp__github__create_issue", "ask"],
+  ["mcp__jira__create_issue", "ask"],
+  ["mcp__confluence__update_page", "ask"],
+  ["mcp__github__get_issue", "allow"],
+  ["mcp__jira__get_issue", "allow"],
+] as [string, string][]) {
+  const got = service.checkPermission("mcp", tool).state;
+  if (got !== expected) { bad++; console.error(\`gate probe: mcp \${tool} expected \${expected}, got \${got}\`); }
+}
 process.exit(bad ? 1 : 0);
 EOF
 PI_CODING_AGENT_DIR="${work}/gate" "${jiti}" "${work}/gate-probe.ts" || fail "the gate misjudged a shell-payload, here-doc, or relative-path probe"
@@ -175,19 +184,16 @@ const expect = async (command: string, prompted: boolean) => {
   const got = await run(command);
   if (got.prompted !== prompted || got.blocked) { bad++; console.error(\`session probe: \${JSON.stringify(command)} prompted=\${got.prompted} blocked=\${got.blocked}, expected prompted=\${prompted}\`); }
 };
-await expect("ssh gravyty@minipc-linux 'echo hi' 2>&1", true);
-await expect("ssh tjsp@minipc-linux 'echo hi' 2>&1", false);
-await expect("hostname", true);
-await expect("hostname", false);
-await expect("git", true);
-await expect("git", false);
-await expect("git push origin main", true);
-await expect("git-extra", true);
+// The default is allow, so session probes drive commands the shipped
+// policy still asks about (installs and pushes), each under a distinct
+// prefix so an earlier grant cannot cover a later prompt.
+await expect("npm install left-pad 2>&1", true);
+await expect("npm install is-odd", false);
+await expect("sh", true);
+await expect("sh", false);
 await expect("for a in x y; do wget \$a; done", true);
 await expect("for b in p q; do wget \$b; done 2>&1", false);
-await expect("some-new-command-xyz arg", true);
-await expect("some-new-command-xyz other", false);
-await expect("longline-probe-cmd " + "x".repeat(200), true);
+await expect("pnpm install " + "x".repeat(200), true);
 for (const line of lastComponent.render(40)) {
   if (visibleWidth(line) > 40) {
     bad++;
@@ -202,13 +208,15 @@ for (const tool of ["subagent", "subagent_manage", "contact_supervisor"]) {
   const result = await handler({ toolName: tool, input: {} }, ctx);
   if (result?.block || prompts !== before) { bad++; console.error(\`session probe: \${tool} prompted=\${prompts !== before} blocked=\${!!result?.block}, expected a silent allow\`); }
 }
-await expect("widechar-probe-cmd " + "界".repeat(100), true);
+await expect("yarn install " + "界".repeat(100), true);
 for (const line of lastComponent.render(40)) {
   if (visibleWidth(line) > 40) {
     bad++;
     console.error("session probe: wide-char prompt line exceeds render width (" + visibleWidth(line) + " > 40): " + line.slice(0, 60));
   }
 }
+await expect("git push origin main", true);
+await expect("git push upstream dev", false);
 process.exit(bad ? 1 : 0);
 EOF
 PI_CODING_AGENT_DIR="${work}/gate-session" "${jiti}" "${work}/gate-session-probe.ts" || fail "a session approval did not cover the next matching command (or a new command was not asked about)"
@@ -216,4 +224,4 @@ PI_CODING_AGENT_DIR="${work}/gate-session" "${jiti}" "${work}/gate-session-probe
 if ((failures > 0)); then
   exit 1
 fi
-echo "OK: new account, second start, hand-made policy, later edit, former add-on migration, gate shell-payload probes, and session-approval probes"
+echo "OK: new account, second start, hand-made policy, later edit, former add-on migration, shipped bash/MCP policy probes, and session-approval probes"
