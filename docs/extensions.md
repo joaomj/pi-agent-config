@@ -205,6 +205,26 @@ until a task loads the skill. An optional local MCP entry
 [user-browser skill](../skills/tooling/user-browser/SKILL.md#the-same-browser-over-mcp-optional-local-config);
 it is local config, not part of this package.
 
+### Plan mode
+
+[`pi-plan-mode-lean`](https://www.npmjs.com/package/pi-plan-mode-lean) is
+bundled in this package and provides the read-only `/plan` mode (the lean
+one-tool facade over `@narumitw/pi-plan-mode`). Do not install it, or
+`@narumitw/pi-plan-mode`, separately: two copies would register
+conflicting plan tools. A small bundled switch
+([`plan-mode-default`](../extensions/plan-mode-default.ts)) sets the
+upstream `PI_PLAN_MODE` switch for interactive sessions that have not set
+it themselves, so new sessions start in plan mode: the agent explores,
+asks or discusses, and proposes a plan; edits start only after you
+approve it in the plan menu (implement here, start fresh and implement,
+save for later, or discard). The switch removes the value it set once
+plan mode has read it, so a nested headless `pi` spawned from the
+session does not inherit it and start read-only by mistake. Headless
+sessions (subagent children included) never enter plan mode this way,
+and `/plan exit` leaves it for
+the rest of the session. Launching with `PI_PLAN_MODE=0 pi` opts a
+session out before it starts.
+
 ### Subagents
 
 [`pi-lean-sub`](https://www.npmjs.com/package/pi-lean-sub) 1.0.3 is
