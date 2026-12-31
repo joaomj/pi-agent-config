@@ -64,14 +64,18 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    and `~/.pi/agent/extensions/startup-time.ts.disabled` if they exist; none
    is shipped any more, and the last one is not even loaded. (The permission
    policy is not the same protection as `plan-file-guard.ts` — see
-   [Fast compaction](extensions.md#fast-compaction).) Also remove
-   `npm:@pi-plugins/subagent` if `pi list` shows it as a separate entry,
-   under either User packages or Project packages: this package bundles
-   it, and `pi update --extensions` will not remove the separate copy, so
-   both would register the `subagent` tool and Pi would not start. The
-   plain form removes the user entry; for a project entry also run
-   `pi remove -l npm:@pi-plugins/subagent`, then check `pi list` shows
-   none left before updating.
+   [Fast compaction](extensions.md#fast-compaction).) Also remove every
+   separate entry that registers the `subagent` tool if `pi list` shows
+   one, under either User packages or Project packages:
+   `npm:@pi-plugins/subagent` (bundled now, so a separate copy registers
+   the same tool twice) and the older `npm:pi-subagents` (no longer used,
+   but still registers `subagent`). `pi update --extensions` will not
+   remove either separate entry, so Pi would not start after updating.
+   The plain form removes the user entry; for a project entry also run
+   the `-l` form (`pi remove -l npm:@pi-plugins/subagent`). Then check
+   `pi list` shows none of them left before updating. (If one is still
+   listed at startup, the package's duplicate guard stops Pi naming the
+   entry and this removal command instead of Pi's tool-conflict error.)
 
 2. Update, then restart Pi:
 
@@ -79,8 +83,9 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    pi update --extensions
    ```
 
-   Before updating, `pi list` shows no `pi-cached-compaction` in either
-   list.
+   Before updating, `pi list` shows no `pi-cached-compaction` and no
+   separate `subagent` package (`@pi-plugins/subagent` or
+   `pi-subagents`) in either list.
 
 ## New install
 

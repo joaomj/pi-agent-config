@@ -186,6 +186,26 @@ grep -qiF "configured more than once" <<<"${dup_out}" || die "duplicate-guard di
 grep -qiF "pi remove '${repo_root}'" <<<"${dup_out}" \
   || die "duplicate-guard error does not name the pi remove command for the extra entry"
 
+# A separate pi-subagents entry (a stub local package with that name, so Pi
+# loads nothing from it) also registers "subagent", which this package now
+# bundles; the guard must name it and its removal command, not Pi's
+# tool-conflict error. The stub stays out of the restored settings.
+mkdir -p "${work}/stub-pi-subagents"
+printf '{\n  "name": "pi-subagents",\n  "version": "0.0.0",\n  "type": "module",\n  "pi": {"extensions": ["./index.ts"]}\n}\n' > "${work}/stub-pi-subagents/package.json"
+printf 'export default function () {}\n' > "${work}/stub-pi-subagents/index.ts"
+node - "${dup_settings}" "${work}/stub-pi-subagents" <<'NODEEOF'
+import { readFileSync, writeFileSync } from "node:fs";
+const [settingsPath, extra] = process.argv.slice(2);
+const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+settings.packages = [...(settings.packages ?? []), extra];
+writeFileSync(settingsPath, `${JSON.stringify(settings)}\n`);
+NODEEOF
+sub_out="$(cd "${work}" && pi --no-session -p "hi" 2>&1 || true)"
+cp "${work}/settings.json.before-dup" "${dup_settings}"
+grep -qiF 'also registers the "subagent" tool' <<<"${sub_out}" || die "duplicate-guard did not fire on a separate pi-subagents entry"
+grep -qiF "pi remove '${work}/stub-pi-subagents'" <<<"${sub_out}" \
+  || die "duplicate-guard error does not name the pi remove command for the pi-subagents entry"
+
 # No skill may ship with frontmatter Pi cannot parse; Pi warns at startup and
 # drops the skill instead of failing the run. Validate the installed skills
 # with Pi's own loader, since neither --help nor print mode reports skill
