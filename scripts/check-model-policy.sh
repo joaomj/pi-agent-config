@@ -81,24 +81,21 @@ const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
 eq("default provider", settings.defaultProvider, MODEL_POLICY.provider);
 eq("default model", settings.defaultModel, MODEL_POLICY.main.model);
 eq("default thinking", settings.defaultThinkingLevel, MODEL_POLICY.main.thinking);
-eq("main thinking map", settings.modelThinkingLevels["opencode-go/kimi-k3.2-flash"], "high");
-eq("subagent thinking map", settings.modelThinkingLevels["opencode-go/deepseek-v4.1-flash"], "low");
-eq("subagent default model", settings.subagents.defaultModel, "opencode-go/deepseek-v4.1-flash:low");
-eq("synthesizer default model", settings.subagents.synthesizerModel, "opencode-go/kimi-k3.2-flash:high");
+eq("thinking map is main effort for shared model", settings.modelThinkingLevels["opencode-go/muse-ember-1.1"], "xhigh");
+eq("subagent default model", settings.subagents.defaultModel, "opencode-go/muse-ember-1.1:medium");
+eq("synthesizer default model", settings.subagents.synthesizerModel, "opencode-go/muse-ember-1.1:xhigh");
 eq("worker override keeps extra key", settings.subagents.agentOverrides.worker.label, "keep");
-eq("worker override model", settings.subagents.agentOverrides.worker.model, "opencode-go/deepseek-v4.1-flash");
-eq("worker override thinking", settings.subagents.agentOverrides.worker.thinking, "low");
-eq("reviewer override", settings.subagents.agentOverrides.reviewer.thinking, "low");
-eq("swarm-worker override", settings.subagents.agentOverrides["swarm-worker"].model, "opencode-go/deepseek-v4.1-flash");
-eq("swarm-synthesizer override", settings.subagents.agentOverrides["swarm-synthesizer"].thinking, "high");
+eq("worker override model", settings.subagents.agentOverrides.worker.model, "opencode-go/muse-ember-1.1");
+eq("worker override thinking", settings.subagents.agentOverrides.worker.thinking, "medium");
+eq("reviewer override", settings.subagents.agentOverrides.reviewer.thinking, "medium");
+eq("swarm-worker override", settings.subagents.agentOverrides["swarm-worker"].model, "opencode-go/muse-ember-1.1");
+eq("swarm-synthesizer override", settings.subagents.agentOverrides["swarm-synthesizer"].thinking, "xhigh");
 eq("unrelated setting kept", settings.theme, "dark");
 const models = JSON.parse(readFileSync(modelsPath, "utf8"));
 eq("unrelated provider kept", models.providers.other.models, []);
 eq("existing model override kept", models.providers["opencode-go"].modelOverrides["keep-model"].contextWindow, 123);
-eq("main context", models.providers["opencode-go"].modelOverrides["kimi-k3.2-flash"].contextWindow, 250000);
-eq("main output", models.providers["opencode-go"].modelOverrides["kimi-k3.2-flash"].maxTokens, 20000);
-eq("subagent context", models.providers["opencode-go"].modelOverrides["deepseek-v4.1-flash"].contextWindow, 250000);
-eq("subagent output", models.providers["opencode-go"].modelOverrides["deepseek-v4.1-flash"].maxTokens, 20000);
+eq("policy model context", models.providers["opencode-go"].modelOverrides["muse-ember-1.1"].contextWindow, 250000);
+eq("policy model output", models.providers["opencode-go"].modelOverrides["muse-ember-1.1"].maxTokens, 20000);
 
 // Invalid JSON at the boundary fails without replacing the user's file.
 mkdirSync(join(root, "only-bad"), { recursive: true });
@@ -120,7 +117,7 @@ const makeCtx = (opts: { hasUI?: boolean; approve?: boolean; select?: string; in
   const ctx = {
     cwd: join(root, "project"),
     hasUI: opts.hasUI ?? true,
-    scopedModels: [{ model: { provider: "opencode-go", id: "kimi-k3.2-flash" } }],
+    scopedModels: [{ model: { provider: "opencode-go", id: "muse-ember-1.1" } }],
     modelRegistry: { getAvailable: () => [] },
     ui: {
       confirm: async (title: string, message: string) => {
@@ -134,7 +131,7 @@ const makeCtx = (opts: { hasUI?: boolean; approve?: boolean; select?: string; in
       },
       input: async (title: string) => {
         seen.input.push({ title });
-        return opts.input ?? "opencode-go/kimi-k3.2-flash";
+        return opts.input ?? "opencode-go/muse-ember-1.1";
       },
     },
   };
@@ -142,7 +139,7 @@ const makeCtx = (opts: { hasUI?: boolean; approve?: boolean; select?: string; in
 };
 const run = (input: any, ctx: any) => handler({ toolName: "subagent", input }, ctx);
 
-// Default single worker: deepseek at low, UI asks, approval sets explicit model.
+// Default single worker: muse at medium, UI asks, approval sets explicit model.
 {
   const input: any = { agent: "worker", task: "investigate" };
   const { ctx, seen } = makeCtx({ approve: true });
@@ -150,17 +147,17 @@ const run = (input: any, ctx: any) => handler({ toolName: "subagent", input }, c
   eq("approved returns no block", result, undefined);
   eq("confirmation count", seen.confirm.length, 1);
   ok("confirmation title", seen.confirm[0].title.includes("subagent models"));
-  ok("confirmation lists worker deepseek low", seen.confirm[0].message.includes("worker: opencode-go/deepseek-v4.1-flash at low"));
-  eq("approved input model", input.model, "opencode-go/deepseek-v4.1-flash:low");
+  ok("confirmation lists worker muse medium", seen.confirm[0].message.includes("worker: opencode-go/muse-ember-1.1 at medium"));
+  eq("approved input model", input.model, "opencode-go/muse-ember-1.1:medium");
 }
-// User worker file is overridden by the package policy (still deepseek low).
+// User worker file is overridden by the package policy (still muse medium).
 {
   const input: any = { agent: "worker", task: "t" };
   const { ctx, seen } = makeCtx();
   await run(input, ctx);
-  ok("worker file override shows deepseek", seen.confirm[0].message.includes("worker: opencode-go/deepseek-v4.1-flash at low"));
+  ok("worker file override shows muse", seen.confirm[0].message.includes("worker: opencode-go/muse-ember-1.1 at medium"));
 }
-// Synthesizer gets Kimi at high; aliases resolve; tasks[] each gets its model.
+// Synthesizer gets muse at xhigh; aliases resolve; tasks[] each gets its model.
 {
   const input: any = { tasks: [
     { agent: "developer", task: "a", label: "lens A" },
@@ -169,10 +166,10 @@ const run = (input: any, ctx: any) => handler({ toolName: "subagent", input }, c
   const { ctx, seen } = makeCtx({ approve: true });
   await run(input, ctx);
   eq("tasks confirmation count", seen.confirm.length, 1);
-  ok("tasks lists developer deepseek", seen.confirm[0].message.includes("- developer (lens A): opencode-go/deepseek-v4.1-flash at low"));
-  ok("tasks lists synthesizer kimi", seen.confirm[0].message.includes("- swarm-synthesizer: opencode-go/kimi-k3.2-flash at high"));
-  eq("developer task model", input.tasks[0].model, "opencode-go/deepseek-v4.1-flash:low");
-  eq("synthesizer task model", input.tasks[1].model, "opencode-go/kimi-k3.2-flash:high");
+  ok("tasks lists developer muse medium", seen.confirm[0].message.includes("- developer (lens A): opencode-go/muse-ember-1.1 at medium"));
+  ok("tasks lists synthesizer muse xhigh", seen.confirm[0].message.includes("- swarm-synthesizer: opencode-go/muse-ember-1.1 at xhigh"));
+  eq("developer task model", input.tasks[0].model, "opencode-go/muse-ember-1.1:medium");
+  eq("synthesizer task model", input.tasks[1].model, "opencode-go/muse-ember-1.1:xhigh");
 }
 // Custom project agent uses its own file thinking when given an explicit model.
 {
@@ -196,7 +193,7 @@ const run = (input: any, ctx: any) => handler({ toolName: "subagent", input }, c
   const { ctx, seen } = makeCtx({ hasUI: false, approve: true });
   const result = await run(input, ctx);
   ok("no UI blocks", result?.block === true);
-  ok("no UI reason lists models", result?.reason.includes("opencode-go/deepseek-v4.1-flash at low"));
+  ok("no UI reason lists models", result?.reason.includes("opencode-go/muse-ember-1.1 at medium"));
   eq("no UI never asks", seen.confirm.length, 0);
   eq("no UI leaves model unset", input.model, undefined);
 }
@@ -216,8 +213,8 @@ const run = (input: any, ctx: any) => handler({ toolName: "subagent", input }, c
   eq("two agents prompt twice", seen.select.length, 2);
   ok("select title names worker", seen.select[0].title.includes('"worker"'));
   ok("select title names synthesizer", seen.select[1].title.includes('"swarm-synthesizer"'));
-  eq("worker alternative", input.tasks[0].model, "opencode-go/kimi-k3.2-flash:low");
-  eq("synthesizer alternative keeps high", input.tasks[1].model, "opencode-go/kimi-k3.2-flash:high");
+  eq("worker alternative gets role thinking", input.tasks[0].model, "opencode-go/kimi-k3.2-flash:medium");
+  eq("synthesizer alternative keeps xhigh", input.tasks[1].model, "opencode-go/kimi-k3.2-flash:xhigh");
 }
 // Reject + Other typed model, explicit thinking preserved.
 {

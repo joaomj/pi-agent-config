@@ -229,10 +229,13 @@ session out before it starts.
 
 [`model-policy`](../extensions/model-policy.ts) writes this package's model
 defaults into Pi's global `settings.json` and `models.json` at every start:
-Kimi K3.2 Flash at high thinking for the main/parent model and the
-synthesizer (`opencode-go/kimi-k3.2-flash:high`), DeepSeek V4.1 Flash 1214
-at low thinking for subagents (`opencode-go/deepseek-v4.1-flash:low`), and
-explicit limits of 250,000 context tokens and 20,000 output tokens for both.
+Muse Ember 1.1 at xhigh thinking for the main/parent model and the
+synthesizer (`opencode-go/muse-ember-1.1:xhigh`), the same model at medium
+thinking for subagents (`opencode-go/muse-ember-1.1:medium`), and explicit
+limits of 250,000 context tokens and 20,000 output tokens. On the $10 Go
+plan, Muse buys the most worker tasks per token spent: DeepSeek V4.1 Flash
+low scores about the same but burns roughly twice the output tokens, and
+Kimi K3.2 Flash high spends a $15 allowance where Muse has $60.
 It also fills `subagents.defaultModel`, `subagents.synthesizerModel`, and
 `subagents.agentOverrides` in `settings.json`, so every session and every
 lean-sub agent gets the same defaults without a project override.

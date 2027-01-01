@@ -11,11 +11,12 @@ Parse an optional `workers=N` (default 8, max 24). The rest is the problem.
 **Models come from the package's global policy.** The package's
 `model-policy` extension writes the defaults to the global Pi files
 (`settings.json` and `models.json`) and applies them to every session:
-Kimi K3.2 Flash at high thinking for the main/parent model and the
-synthesizer (`opencode-go/kimi-k3.2-flash:high`), and DeepSeek V4.1 Flash
-1214 at low thinking for every subagent/worker
-(`opencode-go/deepseek-v4.1-flash:low`). Both carry explicit limits of
-250,000 context tokens and 20,000 output tokens. Before each launch, the
+Muse Ember 1.1 at xhigh thinking for the main/parent model and the
+synthesizer (`opencode-go/muse-ember-1.1:xhigh`), and the same model at
+medium thinking for every subagent/worker
+(`opencode-go/muse-ember-1.1:medium`), because on the $10 Go plan that
+setting buys the most worker tasks per token spent. It carries explicit
+limits of 250,000 context tokens and 20,000 output tokens. Before each launch, the
 subagent model gate shows the exact model and thinking for every agent or
 task and asks the user for YES; if the user rejects it, the gate asks
 which model each agent should use instead. Set the approved model

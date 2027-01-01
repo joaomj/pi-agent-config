@@ -6,7 +6,7 @@ Recreate the arrangement yourself with `/login`, `/model`, `/thinking`, and `/sc
 
 ## Default model
 
-The default is Kimi K3.2 Flash through the `opencode-go` provider, at high
+The default is Muse Ember 1.1 through the `opencode-go` provider, at xhigh
 thinking effort (`defaultProvider`, `defaultModel`, and
 `defaultThinkingLevel` in `settings.json`). The package's
 [`model-policy`](../extensions/model-policy.ts) extension writes this into
@@ -17,35 +17,45 @@ below.
 
 Interactive cycling (`Ctrl+P`, `/scoped-models`) covers the models in
 `enabledModels`. This package does not edit that list; set it in your local
-settings. It includes the models the policy uses:
+settings. It includes the model the policy uses:
 
-- Kimi K3.2 Flash (`opencode-go`): main/parent and synthesizer, high.
-- DeepSeek V4.1 Flash 1214 (`opencode-go`): every subagent/worker, low.
-- Any other models you keep in the cycle set.
+- Muse Ember 1.1 (`opencode-go`): main/parent and synthesizer, xhigh;
+  every subagent/worker, medium.
+- Any other models you keep in the cycle set, for example Kimi K3.2 Flash
+  (`opencode-go`) held back as a deliberate escalation pick at the
+  subagent approval gate.
 
 ## Swarm roles
 
 The [`swarm` skill](../skills/swarm/SKILL.md) uses the global model policy:
-Kimi K3.2 Flash at high for the parent and the one synthesizer pass, and
-DeepSeek V4.1 Flash 1214 at low for every worker. Workers fan out in
-parallel over disjoint lenses, and the synthesizer runs once and reads only
-their saved findings. The reasoning is OpenCode Go's shared allowance, with
-a 5-hour cap of 20% of the monthly allowance: the
-[Go page](https://opencode.ai/docs/console/go) estimates about 43,300
-DeepSeek requests per 5 hours on the base plan against about 2,650 for Kimi,
-if you use only that one model. That gap is the point: breadth runs on the
-plentiful model, and the single synthesis pass is the scarce spend. The
-subagent model gate shows the models for every agent/task and asks for YES
-before each launch; a no lets the user choose other models.
+Muse Ember 1.1 at xhigh for the parent and the one synthesizer pass, and
+the same model at medium for every worker. Workers fan out in parallel over
+disjoint lenses, and the synthesizer runs once and reads only their saved
+findings. The reasoning is OpenCode Go's shared allowance on the $10 plan,
+with a 5-hour cap of 20% of the monthly allowance: the
+[Go page](https://opencode.ai/docs/console/go) estimates about 41,200 Muse
+requests per 5 hours against about 2,650 for Kimi K3.2 Flash and 43,300 for
+DeepSeek V4.1 Flash, if you use only that one model. Request counts alone
+mislead, so the picks follow Artificial Analysis scores per output token and
+per minute instead: Muse high scores 34 using 84k output tokens in 4.7
+minutes, DeepSeek low scores 35 using 188k in 13.6 minutes, and Kimi high
+scores 39 using 139k in 15.4 minutes on a $15 allowance where Muse has $60.
+Muse at medium therefore buys the most worker tasks per token spent, xhigh
+(36) is one point below Muse max (37) for about 11% less burn, and Kimi max
+(44) is kept only as a rare escalation for a decisive verdict. Go offers
+Kimi only at low, high, and max — there is no xhigh between high and max on
+the subscription. The subagent model gate shows the models for every
+agent/task and asks for YES before each launch; a no lets the user choose
+other models.
 
 ## Shared limits
 
-Both policy models carry a 250k context window (`contextWindow: 250000`) and
-a 20k output limit (`maxTokens: 20000`) in `models.json`, as
-`modelOverrides` entries. The package writes these limits at every start.
+The policy model carries a 250k context window (`contextWindow: 250000`) and
+a 20k output limit (`maxTokens: 20000`) in `models.json`, as a
+`modelOverrides` entry. The package writes these limits at every start.
 Pi has no global context-window default, so a model without an entry would
 fall back to 128k; the shared cap keeps behavior comparable across providers
-and narrows the native windows of these models.
+and narrows the native window of the model.
 
 ## Cache behavior
 
@@ -56,8 +66,8 @@ so significant misses surface in the TUI.
 
 1. Sign in to each provider with `/login`.
 2. Keep the models you want in the cycle set with `/scoped-models`.
-3. The package's model policy writes the default (Kimi high), subagent
-   defaults (DeepSeek low), and both limits (250k context, 20k output) at
+3. The package's model policy writes the default (Muse xhigh), subagent
+   defaults (Muse medium), and both limits (250k context, 20k output) at
    startup; edit `extensions/model-policy.ts` and release a new package
    version if those defaults change.
 

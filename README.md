@@ -49,9 +49,9 @@ My rules, prompt templates, skills, and extensions for the
   directory and keeps a build working until its done check passes, within a
   25-minute budget, and stops repeated failures. See [The pstack workflow](docs/pstack.md).
 - **Models you approve.** The package writes its model policy to your global
-  Pi settings: Kimi K3.2 Flash at high as the main and synthesizer model,
-  DeepSeek V4.1 Flash 1214 at low for every subagent, and 250k context and
-  20k output limits for both. Before any subagent launch, a gate lists the
+  Pi settings: Muse Ember 1.1 at xhigh as the main and synthesizer model
+  and at medium for every subagent, with 250k context and 20k output
+  limits. Before any subagent launch, a gate lists the
   exact model and thinking for every agent or task and asks for your yes;
   if you decline, it asks which model each agent should use instead. See
   [Model policy](docs/extensions.md#model-policy).
@@ -97,9 +97,9 @@ My rules, prompt templates, skills, and extensions for the
   proven by a one-worker preflight probe before fan-out; a verified
   per-lens file manifest (failed drafts quarantined, never globbed into
   synthesis) keeps findings attached to the right lens. Models come from
-  the package's global policy: Kimi K3.2 Flash at high for you, the
-  parent and the synthesizer, and DeepSeek V4.1 Flash 1214 at low for
-  workers. Before every subagent launch, a gate lists the exact models
+  the package's global policy: Muse Ember 1.1 at xhigh for you, the
+  parent and the synthesizer, and the same model at medium for workers.
+  Before every subagent launch, a gate lists the exact models
   and thinking and asks for your yes; if you decline, it asks which
   model each agent should use instead. Workers run in the background:
   launches return at once and a completion wake resumes the session, so
@@ -109,10 +109,10 @@ My rules, prompt templates, skills, and extensions for the
   describes.
 
 The package does not add providers, credentials, or MCP servers. It writes
-your model policy into the global settings and models files: Kimi K3.2
-Flash at high as the main and synthesizer model, DeepSeek V4.1 Flash 1214
-at low as the subagent default, and explicit 250k context and 20k output
-limits for both. See [Model policy](docs/extensions.md#model-policy). It also
+your model policy into the global settings and models files: Muse Ember
+1.1 at xhigh as the main and synthesizer model, the same model at medium
+as the subagent default, and explicit 250k context and 20k output limits.
+See [Model policy](docs/extensions.md#model-policy). It also
 writes your permission policy: the [shipped rules](permissions/pi-permission-system.json)
 plus your own, which it keeps in `config.local.json`. See
 [Permission checks](docs/extensions.md#permission-checks).
