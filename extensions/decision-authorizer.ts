@@ -24,6 +24,12 @@
  *   Each leaf is classified on its own (one pick-one-category question), and
  *   a unit is allowed only when every leaf is plain, resolved, and picked
  *   `routine_local` at or above ALLOW_THRESHOLD.
+ * - Only units a fail-closed floor raised (a wrapper the patterns could not
+ *   see through, an unparsed subtree) are eligible at all. A unit that asked
+ *   on a named pattern (`git push*`, `npx *`, `git tag *`) is a deliberate
+ *   prompt in the shipped policy: it defers in code, without a model call,
+ *   whatever the model might have said. This link exists to absorb pattern
+ *   failures, not to dissolve deliberate asks.
  * - "Plain" is judged in code, not by the model: any spelling carrying
  *   expansions, substitutions, quotes, redirects, or chain separators means
  *   the model cannot see the whole effect, so the unit defers uncclassified.
@@ -53,9 +59,16 @@ import {
 
 export const LINK = "decision-routine";
 export const MODEL_ID = "jev-1.16";
-/** Probability of `routine_local` at or above which a leaf may pass. Jev
- * 1.16's confidence runs hot, so this starts high; tune from the review log. */
-export const ALLOW_THRESHOLD = 0.97;
+/** Probability of `routine_local` at or above which a leaf may pass.
+ * Tuned by replaying 567 unique plain historical asks from the permission
+ * review log through Jev 1.16: every user-denied routine pick scored at
+ * most 0.67, and at 0.80 no historically denied ask (user-denied or
+ * unavailable-authority) would have been allowed, while 0.97 let through
+ * under a third as many approved asks. Floor-raised asks specifically were
+ * user-approved 149 times against a single denial in the same log. 0.80
+ * keeps a margin above the denied band; retune from the review log as
+ * decision_routine_link entries accrue. */
+export const ALLOW_THRESHOLD = 0.8;
 const ENDPOINT = "https://opencode.ai/inference/go/systemone/v1/systemone";
 const PROVIDER = "opencode-go";
 const TIMEOUT_MS = 3_000;
@@ -121,6 +134,14 @@ export function unitLeaves(unit: AskingUnit): Leaf[] {
   };
   walk(unit.executedCommands);
   return leaves;
+}
+
+/** True when a fail-closed floor raised this unit: it carries a floor, or
+ * its matched pattern is a floor sentinel (`<...-wrapper>` etc.). Only such
+ * units are eligible for auto-allow; named-pattern asks always prompt. */
+export function isFloorUnit(unit: AskingUnit): boolean {
+  if (unit.floor) return true;
+  return (unit.matchedPattern ?? "").startsWith("<");
 }
 
 /** True when no spelling of the leaf hides an expansion or a second command. */
@@ -254,6 +275,9 @@ export function makeAuthorizer(deps: AuthorizerDeps): AuthorizeFn {
 
       const verdicts = await Promise.all(
         units.map(async (unit): Promise<UnitVerdict> => {
+          if (!isFloorUnit(unit)) {
+            return { command: unit.command, routine: false, category: "not_floor_ask" };
+          }
           const leaves = unitLeaves(unit);
           if (leaves.length === 0 || leaves.some((leaf) => !isPlainLeaf(leaf))) {
             return { command: unit.command, routine: false, category: "unplain" };

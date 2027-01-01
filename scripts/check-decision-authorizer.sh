@@ -15,7 +15,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
 cat > "${work}/probe.ts" <<EOF
-import { LINK, MODEL_ID, isPlainLeaf, makeAuthorizer, parseChoiceAnswer, unitLeaves } from "${repo_root}/extensions/decision-authorizer.ts";
+import { LINK, MODEL_ID, isFloorUnit, isPlainLeaf, makeAuthorizer, parseChoiceAnswer, unitLeaves } from "${repo_root}/extensions/decision-authorizer.ts";
 
 let failures = 0;
 const check = (label: string, cond: boolean, extra = "") => {
@@ -43,6 +43,9 @@ const nested = unitLeaves({
 });
 check("nested leaves", nested.length === 1 && nested[0].command === "npm test", JSON.stringify(nested));
 check("plain unit is its own leaf", unitLeaves({ command: "git status" })[0].command === "git status");
+check("floor unit by floor field", isFloorUnit({ command: "npm test", floor: "<indirection-bash-wrapper>" }));
+check("floor unit by sentinel pattern", isFloorUnit({ command: "npm test", matchedPattern: "<opaque-bash-wrapper>" }));
+check("named-pattern unit is not a floor ask", !isFloorUnit({ command: "git tag v1", matchedPattern: "git tag *" }));
 
 // Strict answer parsing.
 check("parse: ok", parseChoiceAnswer({ answers: { category: { type: "choice", choice: "routine_local", probabilities: { routine_local: 0.99 } } } })?.probability === 0.99);
@@ -64,7 +67,7 @@ const stubFetch = async (_url: string, init: any) => {
   let p = 0.99;
   if (state.includes("git push")) { choice = "remote_mutation"; p = 0.99; }
   else if (state.includes("gh auth token")) { choice = "secret_access"; p = 0.99; }
-  else if (state.includes("uncertain-cmd")) { choice = "routine_local"; p = 0.8; }
+  else if (state.includes("uncertain-cmd")) { choice = "routine_local"; p = 0.7; }
   else if (state.includes("error-cmd")) { return { status: 403, json: async () => ({}) }; }
   return { status: 200, json: async () => ({ answers: { category: { type: "choice", choice, confidence: p, probabilities: { [choice]: p } } } }) };
 };
@@ -77,49 +80,57 @@ const details = (units: any[], extra: any = {}) => ({
 }) as any;
 const run = async (d: any) => authorize(d, {} as any, log);
 
-// All routine -> allow, and the verdict is logged.
-let v = await run(details([{ command: "npm test" }]));
+// All routine -> allow, and the verdict is logged. Floor units only: a
+// named-pattern ask is deliberate and never reaches the model, even when
+// the command itself is routine.
+const FLOOR = { floor: "<indirection-bash-wrapper>" };
+let v = await run(details([{ command: "npm test", ...FLOOR }]));
 check("all routine allows", v.kind === "allow", JSON.stringify(v));
 check("allow is logged", reviews.some((r) => r.outcome === "allow" && r.units?.[0]?.category === "routine_local"));
 
 // Mixed chain -> allow_units naming only the routine unit by its typed text.
-v = await run(details([{ command: "npm test" }, { command: "git push origin main" }]));
+v = await run(details([{ command: "npm test", ...FLOOR }, { command: "git push origin main" }]));
 check("mixed allows routine unit only", v.kind === "allow_units" && (v as any).units.length === 1 && (v as any).units[0] === "npm test", JSON.stringify(v));
 
 // Nothing routine -> defer.
-v = await run(details([{ command: "gh auth token" }]));
+v = await run(details([{ command: "gh auth token", ...FLOOR }]));
 check("secret defers", v.kind === "defer", JSON.stringify(v));
 
 // Wrapper around a routine payload allows the wrapper unit.
-v = await run(details([{ command: 'timeout 30 bash -c "npm test"', executedCommands: [{ command: "npm test" }] }]));
+v = await run(details([{ command: 'timeout 30 bash -c "npm test"', ...FLOOR, executedCommands: [{ command: "npm test" }] }]));
 check("wrapper payload allows", v.kind === "allow", JSON.stringify(v));
 
 // Unplain unit defers without spending a model call on it.
 const before = fetchCalls;
-v = await run(details([{ command: "echo \$TOKEN" }]));
+v = await run(details([{ command: "echo \$TOKEN", ...FLOOR }]));
 check("unplain defers", v.kind === "defer" && fetchCalls === before, JSON.stringify(v) + " calls=" + fetchCalls);
 
-// Below threshold (0.8 < 0.97) defers even when the pick is routine.
-v = await run(details([{ command: "uncertain-cmd" }]));
+// A routine command on a named pattern still prompts, with no model call.
+const before3 = fetchCalls;
+v = await run(details([{ command: "git tag v1.2.3", matchedPattern: "git tag *" }]));
+check("deliberate pattern ask defers without a call", v.kind === "defer" && fetchCalls === before3, JSON.stringify(v));
+
+// Below threshold (0.7 < 0.80) defers even when the pick is routine.
+v = await run(details([{ command: "uncertain-cmd", ...FLOOR }]));
 check("below threshold defers", v.kind === "defer", JSON.stringify(v));
 
 // HTTP error and fetch throw both defer.
-v = await run(details([{ command: "error-cmd" }]));
+v = await run(details([{ command: "error-cmd", ...FLOOR }]));
 check("http error defers", v.kind === "defer", JSON.stringify(v));
 failNext = true;
-v = await run(details([{ command: "npm test" }]));
+v = await run(details([{ command: "npm test", ...FLOOR }]));
 check("fetch throw defers", v.kind === "defer", JSON.stringify(v));
 
 // Non-bash and self-protected asks never reach the model.
-v = await run(details([{ command: "npm test" }], { toolName: "read" }));
+v = await run(details([{ command: "npm test", ...FLOOR }], { toolName: "read" }));
 check("non-bash defers", v.kind === "defer", JSON.stringify(v));
 const before2 = fetchCalls;
-v = await run({ requestId: "r2", toolName: "bash", accessIntent: { surface: "bash", selfProtection: { kind: "policy" }, askingUnits: [{ command: "npm test" }] } } as any);
+v = await run({ requestId: "r2", toolName: "bash", accessIntent: { surface: "bash", selfProtection: { kind: "policy" }, askingUnits: [{ command: "npm test", ...FLOOR }] } } as any);
 check("self-protected defers without a call", v.kind === "defer" && fetchCalls === before2, JSON.stringify(v));
 
 // Kill switch.
 process.env.PI_AGENT_CONFIG_DECISION_AUTHORIZER = "off";
-v = await run(details([{ command: "npm test" }]));
+v = await run(details([{ command: "npm test", ...FLOOR }]));
 check("kill switch defers", v.kind === "defer", JSON.stringify(v));
 delete process.env.PI_AGENT_CONFIG_DECISION_AUTHORIZER;
 
