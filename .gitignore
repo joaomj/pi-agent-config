@@ -84,6 +84,7 @@ versions.lock
 !/extensions/fast-compaction.ts
 !/extensions/plan-mode-default.ts
 !/extensions/subagent-trust-guard.ts
+!/extensions/model-policy.ts
 !/extensions/worktree-cleanup.ts
 /telemetry.json.example
 /.env.example

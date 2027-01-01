@@ -1,46 +1,31 @@
 ---
-description: Fan a hard problem out to parallel workers with deliberately different starting points, then synthesize their findings and test what would settle them (models asked once, saved locally)
-argument-hint: "<hard problem> [workers=N]"
+name: swarm
+description: Fan a hard problem out to parallel worker subagents with deliberately different starting points, then synthesize their findings and test what would settle them. Use whenever the user asks for subagents, async agents, parallel agents, helpers, or a swarm.
 ---
 
-Run a swarm on this problem: $ARGUMENTS
+Run a swarm on the problem in the user's request (or, when invoked as
+`/skill:swarm <problem>`, the appended problem text).
 
 Parse an optional `workers=N` (default 8, max 24). The rest is the problem.
 
-**Models: ask once, remember locally.** This prompt hardcodes no model —
-model sets differ per machine and per user. Resolve two roles before
-launching anything:
-
-- Candidates are the user's scoped models: `enabledModels` in the Pi
-  user settings (`settings.json` in the agent dir — `~/.pi/agent`, or
-  `$PI_CODING_AGENT_DIR` when set), plus the `defaultProvider`/
-  `defaultModel` pair when not already listed. Extract only those keys
-  (`jq '{enabledModels, defaultProvider, defaultModel}' settings.json`
-  or the equivalent `python3 -c` read of those fields) — never dump the
-  whole settings file into context.
-- Saved choices live in `swarm.json` in the same agent dir (never in the
-  project repo): `{"worker": "<provider/model>", "synthesizer": "<provider/model>"}`.
-  When both saved values are still in the candidate list, use them without
-  asking. When the file is missing, malformed, or names a model no longer
-  scoped, ask the user before launching — with the `ask_user` tool when
-  available, else numbered questions in chat that one reply can answer.
-  The asking shape is:
-  1. Worker model (runs many times in parallel, so usually the cheapest or
-     fastest scoped model). 2. Synthesizer model (runs once, reads every
-     finding, so usually the strongest scoped model, often the session
-     model). Offer the candidate list as the options; the user may instead
-     name any other `provider/model` they have signed in to.
-- When there is no scoped list, ask the user to name both models as
-  `provider/model` (they can copy them from the `/model` picker).
-- Save the validated choices to `swarm.json` for the next run. To change
-  them later, the user edits or deletes that file. Never fall back to a
-  hardcoded model, and never silently inherit this session's model for
-  the workers.
-
-Set the model on every launch (`model` on the task): omitting it makes
-the child inherit the agent definition's model or this session's model
-and thinking level, which is never what a worker or the synthesizer
-wants.
+**Models come from the package's global policy.** The package's
+`model-policy` extension writes the defaults to the global Pi files
+(`settings.json` and `models.json`) and applies them to every session:
+Muse Ember 1.1 at xhigh thinking for the main/parent model and the
+synthesizer (`opencode-go/muse-ember-1.1:xhigh`), and the same model at
+medium thinking for every subagent/worker
+(`opencode-go/muse-ember-1.1:medium`), because on the $10 Go plan that
+setting buys the most worker tasks per token spent. It carries explicit
+limits of 250,000 context tokens and 20,000 output tokens. The
+`model-policy` gate stamps the resolved model and thinking on every launch
+without asking anyone, and hard-blocks any launch (except the
+synthesizer, staffed at main grade) that resolves to the session's own
+model and thinking level. Still set the model explicitly on every launch
+(`model` on the task) and never omit it: omitting it would make the child
+inherit the agent definition or the session model. If this installation
+does not have the `model-policy` extension, read `subagents.defaultModel`
+and `subagents.synthesizerModel` from the global settings and use those
+specs explicitly.
 
 **Swarm agents: bootstrap once per machine.** Workers are `pi-lean-sub`
 agents. Its built-in agents run without extensions — no permission gate
@@ -200,18 +185,27 @@ full retry round.
 Launch all workers in ONE async call: `subagent` with a `tasks` array,
 one entry per worker (`agent: "swarm-worker"`, `model: "<worker
 model>"`, a short `label` naming its lens, `task` = the brief below).
-Leave `async` unset (default true). At most 4 run at once by default
-(rest queue inside the extension; the group wake still arrives once,
-when every task has finished) — that is expected, not a failure. The
-launch result may warn that parallel tasks share a cwd; with disjoint
-findings files per lens that warning is expected — ignore it, but
-never give two workers the same output file.
+Leave `async` unset (default true). Never split the fan-out into
+sequential batches — every independent lens goes in the first call;
+anything beyond the concurrency ceiling queues inside the extension
+and the group wake still arrives once, when every task has finished.
+That ceiling is 8 by default (the package sets it when the user has
+not set `PI_LEAN_SUBAGENTS_MAX_CONCURRENCY`): a ceiling, not a target —
+size the fan-out to the number of independent lenses the task actually
+has. The launch result may warn that parallel tasks share a cwd; with
+disjoint findings files per lens that warning is expected — ignore it,
+but never give two workers the same output file. Swarm workers are
+read-only; parallel work that edits code gives each editing worker its
+own worktree instead (`worktree: true` per task, or the ticket flow),
+never several writers in one shared cwd.
 
 Give every worker this brief:
 
 - You are one lens of a swarm on: <problem>. Your lens: <lens>.
 - Read-only: no edits, no commits, no installs, except your one findings
-  file.
+  file. Never stop to ask the user or a permission prompt anything: if a
+  decision or a blocked command stops you, note the blocker in your
+  findings and finish the rest.
 - Use only `read`, file search, `write` (for your findings file), and
   `bash`. Do NOT call `web_search`, `fetch_content`,
   `get_search_content`, `source_check`, codemode, or Exa/MCP search
@@ -321,6 +315,7 @@ Give the user the synthesizer's verdict first, plainly: what it means,
 what remains unknown, what to try next — revised by the test above when
 one ran, with its outcome. Then one line per worker (lens,
 file path, failed or not; note any quarantined drafts), plus the worker
-and synthesizer models used
-and where they are saved (`swarm.json` in the agent dir), so the user
-knows how to change them. Do not re-run or extend the swarm unless asked.
+and synthesizer models used and where they are configured: the global
+`settings.json` keys `subagents.defaultModel` and
+`subagents.synthesizerModel` (the package writes them at startup). Do not
+re-run or extend the swarm unless asked.

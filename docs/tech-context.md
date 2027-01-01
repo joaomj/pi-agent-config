@@ -3,7 +3,7 @@
 ## Shared resources
 
 This repository is one Pi package. It distributes agent instructions, prompt
-templates, skills, nine extensions of its own, three pinned third-party
+templates, skills, ten extensions of its own, three pinned third-party
 extensions, and the pinned `@opencode/browse` browser client. See the [README](../README.md) for the full list.
 
 [AGENTS.md](../AGENTS.md) defines collaboration and approval rules. The
@@ -14,10 +14,11 @@ extensions, and the pinned `@opencode/browse` browser client. See the [README](.
 
 ## Personal resources
 
-Keep provider and model settings, MCP servers, permission policies,
-credentials, sessions, and caches outside Git. The package does not change
-them. The shipped permission policy is described in the [extension
-catalog](extensions.md).
+Keep MCP servers, credentials, sessions, caches, and the rest of your
+personal settings outside Git. The package writes its [model
+policy](model-setup.md) into the global `settings.json` and `models.json`
+and its permission policy into the gate's config; both are local, and the
+[extension catalog](extensions.md) describes them.
 
 ## Updates
 

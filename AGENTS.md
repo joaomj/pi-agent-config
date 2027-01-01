@@ -12,6 +12,9 @@ conventions > this file > skills.
 3. **Subtract before you add.** Make the smallest change that solves the
    problem, and remove dead code first. Add no abstraction for a hypothetical
    need and no backward compatibility unless asked.
+3a. **Parallel agents mean a swarm.** When the user asks for subagents, async
+   agents, parallel agents, helpers, or a swarm, follow the `swarm` skill
+   instead of launching ad-hoc `subagent` calls.
 4. **Validate at boundaries.** Check data where it enters the system (CLI,
    config, network, external APIs), then trust internal types. Never swallow
    an unexpected error or turn it into empty data or success.
@@ -35,6 +38,23 @@ conventions > this file > skills.
    must run something you cannot (sudo, auth,
    secrets), write one script in `/tmp` that logs to the terminal and a file,
    and give one command.
+8. **Parallelize by default.** When a task decomposes into independent
+   parts — several files, repos, searches, reviews, or work slices that
+   do not depend on each other's results — launch them in parallel
+   subagents in one `tasks` call instead of working through them one at
+   a time: wall-clock time is the scarce resource, and independent parts
+   gain nothing from waiting in line. Stay sequential only when a later
+   step needs an earlier result, when parts would edit the same files
+   without separate worktrees, or when the whole task is one quick
+   lookup. Parallel editing slices each get their own worktree; read-only
+   slices share the cwd freely. The main session owns decomposition, synthesis, and
+   verification; workers own the parallel slices. Parallel launches must use
+   agents that load the permission gate — a custom agent whose `tools` list
+   names an extension tool such as `fffind` (the swarm skill bootstraps
+   `swarm-worker`): the built-in `worker`/`reviewer`/`oracle` agents run
+   without extensions in children, hence with no gate, and the trust guard
+   blocks them. The `swarm` skill remains the ceremony for hard open-ended
+   problems; ordinary parallelizable work does not need it.
 
 ## Judgment rules
 

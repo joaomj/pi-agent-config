@@ -225,11 +225,41 @@ and `/plan exit` leaves it for
 the rest of the session. Launching with `PI_PLAN_MODE=0 pi` opts a
 session out before it starts.
 
+### Model policy
+
+[`model-policy`](../extensions/model-policy.ts) writes this package's model
+defaults into Pi's global `settings.json` and `models.json` at every start:
+Muse Ember 1.1 at xhigh thinking for the main/parent model and the
+synthesizer (`opencode-go/muse-ember-1.1:xhigh`), the same model at medium
+thinking for subagents (`opencode-go/muse-ember-1.1:medium`), and explicit
+limits of 250,000 context tokens and 20,000 output tokens. On the $10 Go
+plan, Muse buys the most worker tasks per token spent: DeepSeek V4.1 Flash
+low scores about the same but burns roughly twice the output tokens, and
+Kimi K3.2 Flash high spends a $15 allowance where Muse has $60.
+A start that changes either file says so in the session. To keep your own
+deliberate `/model` choice instead, set `PI_AGENT_CONFIG_MODEL_POLICY=off`:
+the startup rewrite is skipped (launches are still stamped and blocked
+against the session model). An unreadable settings or models file no longer
+drops the extension: it reports the file once and blocks subagent launches
+until fixed.
+It also fills `subagents.defaultModel`, `subagents.synthesizerModel`, and
+`subagents.agentOverrides` in `settings.json`, so every session and every
+lean-sub agent gets the same defaults without a project override.
+
+No launch is put to the user. Before a `subagent` launch executes, the
+extension stamps each task with its resolved model and thinking level, and
+hard-blocks any launch — except the synthesizer, deliberately staffed at
+main grade — that resolves to the session's own model and thinking level,
+so parallel work never silently inherits the expensive main model. The
+block names the agent and the session spec and tells the agent to relaunch
+with a different model or thinking level (the policy default is the
+subagent spec above). Resuming an existing run is not gated.
+
 ### Subagents
 
 [`pi-lean-sub`](https://www.npmjs.com/package/pi-lean-sub) 1.0.3 is
 bundled in this package and provides the `subagent` and
-`subagent_manage` tools the [`/swarm`](../prompts/swarm.md) prompt uses.
+`subagent_manage` tools the [`swarm`](../skills/swarm/SKILL.md) skill uses.
 Do not install it — or any other package registering a `subagent` tool
 (for example `@pi-plugins/subagent` or `pi-subagents`) — separately:
 two copies register the same tool and Pi then does not start. Runs are
@@ -237,29 +267,30 @@ async by default: a launch returns at once, the session stays free,
 and a completion wake starts a later turn with the result. Children
 are fresh in-process sessions with no conversation history and no
 `subagent` tool of their own. Installing it only loads the tools.
-Nothing spawns until you ask, and `/swarm` is the only prompt here
-that asks.
+Nothing spawns until you ask; the `swarm` skill runs when you ask for
+subagents, async agents, parallel agents, helpers, or a swarm.
 
-The prompt decides no model itself: on first use it offers the user's
-scoped models (the `enabledModels` of their Pi installation) as the
-choices for workers and synthesizer, asks the user to pick, and saves
-the picks in `swarm.json` in the agent dir. Each machine keeps its own
-file, outside this package, so different model sets per computer need
-no package change — edit or delete the file to change the picks.
+Models come from the global [model policy](#model-policy): every launch is
+stamped with its resolved spec, and one resolving to the session's own
+model is blocked; nothing inherits the session model silently.
 
-`/swarm` also bootstraps two custom agents (`swarm-worker` and
+The `swarm` skill also bootstraps two custom agents (`swarm-worker` and
 `swarm-synthesizer`) in the agent dir on first use. Their `tools` lists
 name the `fffind` extension tool, which is what makes lean-sub load
 extensions — including this package's permission gate — inside child
-sessions; its built-in agents run without extensions. A swarm launch
+sessions; its built-in agents run without extensions, so the trust guard
+blocks built-in `worker`/`reviewer`/`oracle` launches (a custom agent of
+the same name carrying an extension tool passes). A swarm launch
 is refused when a project `.pi/agents/swarm-*.md` would shadow the
 user-level agent, or when the project is untrusted and carries
 `.pi/extensions/` (lean-sub children do not inherit the parent's trust
 decision; the guard in [`subagent-trust-guard.ts`](../extensions/subagent-trust-guard.ts)
-blocks the launch in the parent instead). At most 4
-children run at once by default (`PI_LEAN_SUBAGENTS_MAX_CONCURRENCY`
-raises it); further swarm workers queue inside the extension and the
-group completion wake still arrives once, when all have finished.
+blocks the launch in the parent instead). At most 8
+children run at once (the package sets that ceiling by default when
+`PI_LEAN_SUBAGENTS_MAX_CONCURRENCY` is unset; a user-set value wins);
+further workers queue inside the extension and the group completion
+wake still arrives once, when all have finished. The ceiling is not a
+target fan-out size.
 
 
 ## Evaluated and not installed

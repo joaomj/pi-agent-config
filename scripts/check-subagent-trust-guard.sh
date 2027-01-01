@@ -2,9 +2,11 @@
 # Check extensions/subagent-trust-guard.ts: a swarm launch is blocked when a
 # project `<cwd>/.pi/agents/swarm-*.md` would shadow the user agent, or when
 # the project is untrusted and carries `.pi/extensions/` (which lean-sub
-# children would load without the parent's trust decision). Trusted
-# projects, untrusted projects without those files, and non-swarm agents
-# pass untouched.
+# children would load without the parent's trust decision). Built-in
+# worker/reviewer/oracle launches are blocked (their children load no
+# extensions, hence no permission gate) unless a custom agent of the same
+# name carries an extension tool. Trusted projects, untrusted projects
+# without those files, and gated agents pass.
 #
 #   scripts/check-subagent-trust-guard.sh
 set -euo pipefail
@@ -12,6 +14,7 @@ set -euo pipefail
 repo_root="$(git rev-parse --show-toplevel)"
 jiti="${repo_root}/node_modules/.bin/jiti"
 work="$(mktemp -d)"
+export PI_CODING_AGENT_DIR="${work}/agent"
 trap 'rm -rf "${work}"' EXIT
 
 cat > "${work}/probe.ts" <<EOF
@@ -48,8 +51,22 @@ expect("trusted project extensions", call(join(root, "ext"), true, { agent: "swa
 // Untrusted project with neither file: nothing escapes the trust decision.
 mkdirSync(join(root, "plain"), { recursive: true });
 expect("untrusted plain project", call(join(root, "plain"), false, { agent: "swarm-worker", task: "t" }), false);
-// A non-swarm agent in the untrusted extensions project: untouched.
-expect("non-swarm agent", call(join(root, "ext"), false, { agent: "reviewer", task: "t" }), false);
+// The built-in reviewer carries only built-in tools, so its child would
+// run with no extensions — and no permission gate: blocked (finding: rule 8
+// parallel launches must use gate-loading custom agents).
+expect("built-in reviewer has no gate", call(join(root, "ext"), false, { agent: "reviewer", task: "t" }), true);
+expect("built-in worker has no gate", call(join(root, "plain"), false, { agent: "worker", task: "t" }), true);
+expect("built-in alias developer has no gate", call(join(root, "plain"), true, { agent: "developer", task: "t" }), true);
+expect("built-in in tasks[] has no gate", call(join(root, "plain"), true, { tasks: [{ agent: "swarm-worker", task: "a" }, { agent: "oracle", task: "b" }] }), true);
+// The researcher loads extension tools (web search), hence extensions: untouched.
+expect("researcher loads extensions", call(join(root, "plain"), false, { agent: "researcher", task: "t" }), false);
+// A custom worker carrying fffind loads the gate: allowed. One carrying
+// only built-in tools still has no gate: blocked.
+mkdirSync(join(root, "agent/agents"), { recursive: true });
+writeFileSync(join(root, "agent/agents/worker.md"), "---\nname: worker\ntools: read,bash,edit,write,fffind\n---\n");
+expect("custom gated worker passes", call(join(root, "plain"), false, { agent: "worker", task: "t" }), false);
+writeFileSync(join(root, "agent/agents/worker.md"), "---\nname: worker\ntools: read,bash,edit,write\n---\n");
+expect("custom ungated worker blocked", call(join(root, "plain"), false, { agent: "worker", task: "t" }), true);
 // A trusted parent launching into another directory: the child's own
 // .pi/extensions/settings are what matter, not the parent's trust.
 mkdirSync(join(root, "trustedbase"), { recursive: true });
@@ -110,4 +127,4 @@ expect("mixed worktree tasks: safe then untrusted repo subdir",
 process.exit(process.exitCode ?? 0);
 EOF
 "${jiti}" "${work}/probe.ts" || { echo "FAIL: subagent-trust-guard misjudged a launch (see above)" >&2; exit 1; }
-echo "OK: swarm launches are blocked on project agent overrides and on untrusted project extensions; trusted and non-swarm launches pass"
+echo "OK: swarm launches are blocked on project agent overrides and on untrusted project extensions; built-in ungated agents are blocked, gated and trusted launches pass"
