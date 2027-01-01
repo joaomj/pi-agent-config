@@ -75,13 +75,7 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    left before updating. (If one is still listed at startup, the
    package's duplicate guard stops Pi naming the entry and this removal
    command instead of Pi's tool-conflict error.) Do the same for
-   `npm:pi-plan-mode-lean` and its upstream `npm:@narumitw/pi-plan-mode`
-   if either is listed separately, under User or Project packages: this
-   package bundles the lean wrapper now (see
-   [Plan mode](extensions.md#plan-mode)), and a separate copy registers
-   conflicting plan tools. The `-l` form applies to project entries the
-   same way, and checks `pi list` shows none left before updating. Do the
-   same for `npm:@gotgenes/pi-permission-system` if it is listed separately,
+   `npm:@gotgenes/pi-permission-system` if it is listed separately,
    under User or Project packages: this package bundles that permission
    gate now, and a separate copy would gate every tool call twice (two
    prompts, two review-log rows) instead of failing to start. The `-l`
