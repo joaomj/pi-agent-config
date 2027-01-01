@@ -1,4 +1,13 @@
 {
+  "$schema": "https://raw.githubusercontent.com/gotgenes/pi-packages/main/packages/pi-permission-system/schemas/permissions.schema.json",
+  "authorizerChain": [
+    "ticket-worktree"
+  ],
+  "permissionReviewLog": true,
+  "debugLog": false,
+  "doublePressToConfirm": false,
+  "promptTimeoutMs": 600000,
+  "forwardingTimeoutMs": 600000,
   "permission": {
     "*": "allow",
     "path": {
@@ -45,7 +54,8 @@
       "*.pypirc": "deny",
       "*.git-credentials": "deny",
       "*.netrc": "deny",
-      "*.authinfo": "deny"
+      "*.authinfo": "deny",
+      "/dev/tcp/*": "deny"
     },
     "read": "allow",
     "ls": "allow",
@@ -56,8 +66,8 @@
     "edit": "allow",
     "bash": {
       "*": "allow",
-      "rm *": "deny",
-      "rmdir *": "deny",
+      "rm *": "ask",
+      "rmdir *": "ask",
       "unlink *": "deny",
       "dd *": "deny",
       "shred *": "deny",
@@ -479,10 +489,100 @@
         "action": "deny",
         "reason": "This command prints secrets into the conversation."
       },
+      "env -S*gh auth token*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
+      "env --split-string*gh auth token*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
+      "env -C*gh auth token*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
+      "env -S*printenv*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
+      "env --split-string*printenv*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
+      "env -C*printenv*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
       "pass show*": {
         "action": "deny",
         "reason": "This command prints secrets into the conversation."
-      }
+      },
+      "rm /tmp/*": "allow",
+      "rm -f /tmp/*": "allow",
+      "rm -r /tmp/*": "allow",
+      "rm -rf /tmp/*": "allow",
+      "rm -fr /tmp/*": "allow",
+      "rmdir /tmp/*": "allow",
+      "kubectl *delete*": "deny",
+      "helm *uninstall*": "deny",
+      "terraform *destroy*": "deny",
+      "gh *pr create*": "ask",
+      "gh *pr merge*": "ask",
+      "gh *pr close*": "ask",
+      "gh *pr edit*": "ask",
+      "gh *pr review*": "ask",
+      "gh *pr comment*": "ask",
+      "gh *pr ready*": "ask",
+      "gh *pr reopen*": "ask",
+      "gh *issue create*": "ask",
+      "gh *issue edit*": "ask",
+      "gh *issue close*": "ask",
+      "gh *issue comment*": "ask",
+      "gh *issue reopen*": "ask",
+      "gh *issue delete*": "ask",
+      "gh *api *-X*": "ask",
+      "gh *api *--method*": "ask",
+      "gh *api *-f*": "ask",
+      "gh *api *-F*": "ask",
+      "gh *api *--field*": "ask",
+      "gh *api *--raw-field*": "ask",
+      "gh *api *--input*": "ask",
+      "aws *s3 *rm*": "deny",
+      "aws *s3 *rb*": "deny",
+      "env *sudo*": "deny",
+      "exec *": "ask",
+      "git -c alias.*": "ask",
+      "*/dev/tcp/*": "deny",
+      "*~/.ssh/*": "deny",
+      "*/.ssh/*": "deny",
+      "awk *-f *": "ask",
+      "awk *|*": "ask",
+      "awk *getline*": "ask",
+      "sed *-f *": "ask",
+      "sed *|e": "ask",
+      "sed *|eg": "ask",
+      "sed */e": "ask",
+      "sed */eg": "ask",
+      "sed 1*e*": "ask",
+      "sed $*e*": "ask",
+      "sed *-e *": "ask",
+      "sed *|e*": "ask",
+      "sed */e*": "ask",
+      "sed *1 *e*": "ask",
+      "sed *$ *e*": "ask",
+      "*~/.ssh/*.pub": "allow",
+      "*/.ssh/*.pub": "allow",
+      "setsid *": "ask",
+      "rm */tmp/*/*": "ask",
+      "rmdir */tmp/*/*": "ask",
+      "rm *~/*": "deny",
+      "rm */../*": "deny",
+      "rm * *{*": "deny",
+      "rm *$HOME*": "deny",
+      "cd * rm *": "deny",
+      "cd * rmdir *": "deny",
+      "rm */": "deny",
+      "rmdir */": "deny"
     },
     "mcp": {
       "*": "allow",

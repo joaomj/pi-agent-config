@@ -16,6 +16,11 @@
  * its removal command too, and only while this package actually bundles
  * a subagent extension.
  *
+ * The same trap in quieter form: a separate `@gotgenes/pi-permission-system`
+ * entry alongside the bundled copy gates every tool call twice (two prompts,
+ * two review-log rows) with no startup failure. This guard names that entry
+ * and its removal command too, and only while this package bundles the gate.
+ *
  * It reads the settings files itself: `pi.getSettings()` is not available while
  * extensions load, and a thrown error ends startup with a readable message. A
  * project entry with `autoload: false` is a filtering delta over the personal
@@ -36,6 +41,13 @@ const OWN_MANIFEST = JSON.parse(readFileSync(join(OWN_DIR, "package.json"), "utf
 const OWN_NAME = OWN_MANIFEST.name;
 /** Separate packages that register the `subagent` tool this package bundles. */
 const SUBAGENT_CONFLICTS = new Set(["pi-subagents", "@pi-plugins/subagent", "pi-lean-sub"]);
+/** Separate packages that run the permission gate this package bundles. */
+const PERMISSION_CONFLICTS = new Set(["@gotgenes/pi-permission-system"]);
+/** Bundled extension paths that provide the permission gate. */
+const BUNDLED_PERMISSION_PROVIDERS = ["@gotgenes/pi-permission-system"];
+const BUNDLES_PERMISSION = (OWN_MANIFEST.pi?.extensions ?? []).some((p) =>
+  BUNDLED_PERMISSION_PROVIDERS.some((provider) => p.includes(provider)),
+);
 /** Bundled extensions that register `subagent` (either generation this package shipped). */
 const BUNDLED_SUBAGENT_PROVIDERS = ["@pi-plugins/subagent", "pi-lean-sub"];
 const BUNDLES_SUBAGENT = (OWN_MANIFEST.pi?.extensions ?? []).some((p) =>
@@ -111,6 +123,7 @@ function entriesNamed(names: Set<string>): Map<string, { source: string; local: 
 
 const copies = entriesNamed(new Set([OWN_NAME]));
 const subagentConflicts = BUNDLES_SUBAGENT ? entriesNamed(SUBAGENT_CONFLICTS) : new Map<string, never>();
+const permissionConflicts = BUNDLES_PERMISSION ? entriesNamed(PERMISSION_CONFLICTS) : new Map<string, never>();
 
 /** POSIX single-quoting, so a copied command survives paths with spaces or quotes. */
 function quote(value: string): string {
@@ -137,6 +150,14 @@ if (subagentConflicts.size > 0) {
   throw new Error(
     `A separate package also registers the "subagent" tool this package bundles, so Pi refuses to start:\n${others}\n` +
       `Remove the separate entry (this package already ships its subagent):\n${removalLines(subagentConflicts)}`,
+  );
+}
+
+if (permissionConflicts.size > 0) {
+  const others = [...permissionConflicts.values()].map(({ source, dir }) => `  ${source} -> ${dir}`).join("\n");
+  throw new Error(
+    `A separate package also runs the permission gate this package bundles, so every tool call is gated twice:\n${others}\n` +
+      `Remove the separate entry (this package already ships its permission gate):\n${removalLines(permissionConflicts)}`,
   );
 }
 

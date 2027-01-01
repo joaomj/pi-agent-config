@@ -75,7 +75,6 @@ versions.lock
 !/extensions/session-auto-name.ts
 !/extensions/duplicate-guard.ts
 !/extensions/permission-policy.ts
-!/extensions/permission-gate.ts
 !/extensions/shared-rules.ts
 !/extensions/ticket-harness.ts
 !/extensions/deadline.mjs

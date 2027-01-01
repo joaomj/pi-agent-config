@@ -79,7 +79,7 @@ agent continues from the ticket's branch and PR.
    permission policy asks before its writes. The shipped policy covers
    Atlassian servers and `gh` issue writes, as
    [Permission checks](extensions.md#permission-checks) describes. For another
-   tracker, add ask rules for its write tools to `local.json`.
+   tracker, add ask rules for its write tools to `config.local.json`.
 
 ## Keep the port current
 

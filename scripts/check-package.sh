@@ -120,7 +120,7 @@ EOF
 note "Starting Pi with the package"
 (cd "${work}" && pi --no-session -e "${work}/provider.ts" --model check/m -p "hi") > "${work}/run.log" 2>&1 || true
 [[ -s "${work}/request.json" ]] || { cat "${work}/run.log" >&2; die "Pi sent no model request"; }
-[[ -e "${canary}" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load permission-gate before foreground-limit in package.json"
+[[ -e "${canary}" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load pi-permission-system before foreground-limit in package.json"
 
 
 installed="$(dirname "$(find "${PI_CODING_AGENT_DIR}" -path '*/pi-agent-config/package.json' -not -path '*/node_modules/*' | head -n 1)")"
@@ -139,8 +139,8 @@ browse_version="$("${installed}/skills/tooling/user-browser/scripts/browse" vers
   || die "scripts/browse printed '${browse_version}', expected the pinned @opencode/browse ${browse_pinned}"
 fi
 
-policy="${PI_CODING_AGENT_DIR}/extensions/permission-gate/config.json"
-git -C "${repo_root}" show "${commit}:permissions/permission-gate.json" | cmp -s "${policy}" - \
+policy="${PI_CODING_AGENT_DIR}/extensions/pi-permission-system/config.json"
+git -C "${repo_root}" show "${commit}:permissions/pi-permission-system.json" | cmp -s "${policy}" - \
   || die "a new account did not get the shipped permission policy at ${policy}"
 
 if (( FULL )); then
@@ -194,6 +194,25 @@ rm -rf "${work}/proj/.pi"
 grep -qiF 'also registers the "subagent" tool' <<<"${proj_out}" || die "duplicate-guard did not fire on a project-scoped pi-subagents entry"
 grep -qiF "pi remove -l 'npm:pi-subagents'" <<<"${proj_out}" \
   || die "duplicate-guard error does not name the pi remove -l command for the project pi-subagents entry"
+
+# A separate @gotgenes/pi-permission-system entry alongside the bundled
+# copy gates every tool call twice instead of failing to start; the guard
+# must name it and its removal command (stub local package, as above).
+mkdir -p "${work}/stub-gotgenes"
+printf '{\n  "name": "@gotgenes/pi-permission-system",\n  "version": "0.0.0",\n  "type": "module",\n  "pi": {"extensions": ["./index.ts"]}\n}\n' > "${work}/stub-gotgenes/package.json"
+printf 'export default function () {}\n' > "${work}/stub-gotgenes/index.ts"
+node - "${dup_settings}" "${work}/stub-gotgenes" <<'NODEEOF'
+import { readFileSync, writeFileSync } from "node:fs";
+const [settingsPath, extra] = process.argv.slice(2);
+const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+settings.packages = [...(settings.packages ?? []), extra];
+writeFileSync(settingsPath, `${JSON.stringify(settings)}\n`);
+NODEEOF
+perm_out="$(cd "${work}" && pi --no-session -p "hi" 2>&1 || true)"
+cp "${work}/settings.json.before-dup" "${dup_settings}"
+grep -qiF 'also runs the permission gate' <<<"${perm_out}" || die "duplicate-guard did not fire on a separate @gotgenes/pi-permission-system entry"
+grep -qiF "pi remove '${work}/stub-gotgenes'" <<<"${perm_out}" \
+  || die "duplicate-guard error does not name the pi remove command for the separate permission-system entry"
 
 # No skill may ship with frontmatter Pi cannot parse; Pi warns at startup and
 # drops the skill instead of failing the run. Validate the installed skills
@@ -268,8 +287,8 @@ d=json.load(sys.stdin)
 entry=d[0] if isinstance(d,list) else next(iter(d.values()))
 print('\\n'.join(f['path'] for f in entry['files']))
 ")"
-  for required in AGENTS.md permissions/permission-gate.json package.json \
-      extensions/permission-gate.ts \
+  for required in AGENTS.md permissions/pi-permission-system.json package.json \
+      node_modules/@gotgenes/pi-permission-system/src/index.ts \
       node_modules/@ff-labs/pi-fff/src/index.ts; do
     grep -qx "${required}" <<<"${tarball_files}" || die "npm tarball is missing ${required}; extensions read it at runtime (see files and bundledDependencies in package.json)"
   done
