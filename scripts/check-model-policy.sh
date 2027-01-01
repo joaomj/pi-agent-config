@@ -95,6 +95,24 @@ eq("reviewer override", settings.subagents.agentOverrides.reviewer.thinking, "me
 eq("swarm-worker override", settings.subagents.agentOverrides["swarm-worker"].model, "opencode-go/muse-ember-1.1");
 eq("swarm-synthesizer override", settings.subagents.agentOverrides["swarm-synthesizer"].thinking, "xhigh");
 eq("unrelated setting kept", settings.theme, "dark");
+eq("unrelated setting kept", settings.theme, "dark");
+// A user's own default thinking level (set with /thinking) survives the
+// rewrite, and a stale policy-written per-model entry at the old level no
+// longer overrides it at startup.
+{
+  const mine = JSON.parse(readFileSync(settingsPath, "utf8"));
+  mine.defaultThinkingLevel = "medium";
+  mine.modelThinkingLevels["opencode-go/muse-ember-1.1"] = "xhigh";
+  writeFileSync(settingsPath, JSON.stringify(mine, null, 2) + "\n");
+  applyModelPolicy(agentDir);
+  const after = JSON.parse(readFileSync(settingsPath, "utf8"));
+  eq("user default thinking kept", after.defaultThinkingLevel, "medium");
+  ok("stale per-model xhigh dropped", after.modelThinkingLevels["opencode-go/muse-ember-1.1"] !== "xhigh");
+  applyModelPolicy(agentDir);
+  const settled = JSON.parse(readFileSync(settingsPath, "utf8"));
+  eq("user default thinking stable", settled.defaultThinkingLevel, "medium");
+  eq("settled apply is a no-op for the default", applyModelPolicy(agentDir), false);
+}
 const models = JSON.parse(readFileSync(modelsPath, "utf8"));
 eq("unrelated provider kept", models.providers.other.models, []);
 eq("existing model override kept", models.providers["opencode-go"].modelOverrides["keep-model"].contextWindow, 123);
@@ -135,7 +153,11 @@ try {
   eq("opt-out keeps deliberate provider", JSON.parse(readFileSync(settingsPath, "utf8")).defaultProvider, "mine");
   delete process.env.PI_AGENT_CONFIG_MODEL_POLICY;
   applyModelPolicy(agentDir);
-  eq("policy resumes after opt-out unset", JSON.parse(readFileSync(settingsPath, "utf8")).defaultProvider, "opencode-go");
+  eq("user provider respected after opt-out unset", JSON.parse(readFileSync(settingsPath, "utf8")).defaultProvider, "mine");
+  // Restore the policy provider for the launch cases below.
+  const restored = JSON.parse(readFileSync(settingsPath, "utf8"));
+  restored.defaultProvider = "opencode-go";
+  writeFileSync(settingsPath, JSON.stringify(restored, null, 2) + "\n");
 }
 // Corrupt settings at factory time: no throw, handler still registered, launches fail closed (F2).
 {

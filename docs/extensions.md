@@ -216,10 +216,13 @@ limits of 250,000 context tokens and 20,000 output tokens. On the $10 Go
 plan, Muse buys the most worker tasks per token spent: DeepSeek V4.1 Flash
 low scores about the same but burns roughly twice the output tokens, and
 Kimi K3.2 Flash high spends a $15 allowance where Muse has $60.
-A start that changes either file says so in the session. To keep your own
-deliberate `/model` choice instead, set `PI_AGENT_CONFIG_MODEL_POLICY=off`:
-the startup rewrite is skipped (launches are still stamped and blocked
-against the session model). An unreadable settings or models file no longer
+A start that changes either file says so in the session. Your own
+main-session choices are yours: `defaultProvider`, `defaultModel`, and
+`defaultThinkingLevel` are only filled in when unset, so a level picked
+with `/thinking` survives restarts (a stale per-model entry this policy
+wrote at the old level is dropped so it cannot override your default).
+To skip the rewrite entirely, set `PI_AGENT_CONFIG_MODEL_POLICY=off`:
+launches are still stamped and blocked against the session model. An unreadable settings or models file no longer
 drops the extension: it reports the file once and blocks subagent launches
 until fixed.
 It also fills `subagents.defaultModel`, `subagents.synthesizerModel`, and

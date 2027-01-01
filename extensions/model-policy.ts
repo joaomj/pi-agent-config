@@ -124,15 +124,37 @@ export function applyModelPolicy(dir = agentDir()): boolean {
   const settings = readObject(settingsPath);
   const models = readObject(modelsPath);
 
-  settings.defaultProvider = MODEL_POLICY.provider;
-  settings.defaultModel = MODEL_POLICY.main.model;
-  settings.defaultThinkingLevel = MODEL_POLICY.main.thinking;
+  // The main-session defaults are only filled in when unset. A value the
+  // user picked themselves (for example with /thinking or /model, which Pi
+  // persists here) is theirs and survives restarts; the policy-owned keys
+  // below (subagent defaults, limits) are still rewritten every start.
+  const filled = (key: string, value: string) => {
+    const current = settings[key];
+    if (typeof current !== "string" || !current.trim()) settings[key] = value;
+  };
+  filled("defaultProvider", MODEL_POLICY.provider);
+  filled("defaultModel", MODEL_POLICY.main.model);
+  filled("defaultThinkingLevel", MODEL_POLICY.main.thinking);
 
   const thinkingLevels = ensureObject(settings, "modelThinkingLevels");
-  thinkingLevels[modelKey(MODEL_POLICY.subagent.model)] = MODEL_POLICY.subagent.thinking;
-  // Written last so the main-session effort wins when main and subagent share
-  // a model; subagent launches carry their thinking explicitly in the spec.
-  thinkingLevels[modelKey(MODEL_POLICY.main.model)] = MODEL_POLICY.main.thinking;
+  // Pi prefers this per-model map over defaultThinkingLevel at startup, and
+  // /thinking's "set as default" writes only the default. So a map entry
+  // this policy itself wrote earlier (the main thinking level) would keep
+  // overriding a default the user has since chosen differently: drop that
+  // stale entry and let the user's default win. Any other existing entry
+  // is the user's per-model choice and stays. Subagent launches carry
+  // their thinking explicitly in the spec, so the map needs no policy
+  // entry for a model that is only ever a subagent either.
+  const mainKey = modelKey(MODEL_POLICY.main.model);
+  const existingLevel = thinkingLevels[mainKey];
+  if (typeof existingLevel !== "string") {
+    thinkingLevels[mainKey] = settings.defaultThinkingLevel as string;
+  } else if (existingLevel === MODEL_POLICY.main.thinking && settings.defaultThinkingLevel !== existingLevel) {
+    delete thinkingLevels[mainKey];
+  }
+  if (MODEL_POLICY.subagent.model !== MODEL_POLICY.main.model) {
+    thinkingLevels[modelKey(MODEL_POLICY.subagent.model)] = MODEL_POLICY.subagent.thinking;
+  }
 
   const subagents = ensureObject(settings, "subagents");
   subagents.defaultModel = modelSpec(MODEL_POLICY.subagent.model, MODEL_POLICY.subagent.thinking);
