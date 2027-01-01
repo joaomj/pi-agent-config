@@ -80,7 +80,13 @@ For a machine that already has `npm:@joaomj/pi-agent-config`:
    package bundles the lean wrapper now (see
    [Plan mode](extensions.md#plan-mode)), and a separate copy registers
    conflicting plan tools. The `-l` form applies to project entries the
-   same way, and checks `pi list` shows none left before updating.
+   same way, and checks `pi list` shows none left before updating. Do the
+   same for `npm:@gotgenes/pi-permission-system` if it is listed separately,
+   under User or Project packages: this package bundles that permission
+   gate now, and a separate copy would gate every tool call twice (two
+   prompts, two review-log rows) instead of failing to start. The `-l`
+   form applies to project entries the same way, and checks `pi list`
+   shows none left before updating.
 
 2. Update, then restart Pi:
 
@@ -182,11 +188,11 @@ edited `~/.pi/agent/AGENTS.md`, and kept backups in
    tool stop Pi from starting. The plain `pi remove` form removes the
    user entry; for a project entry use `pi remove -l <source>` instead,
    and check `pi list` shows none left.
-   This package now ships its own permission gate and no longer bundles
-   `@gotgenes/pi-permission-system`; a separate entry for the old add-on
-   would gate every tool call twice, so remove it as listed above if it is
-   listed. Remove `npm:pi-browser-use`:
-   the bundled `user-browser` skill replaces it.
+   This package bundles `@gotgenes/pi-permission-system` now; a separate
+   entry for the old add-on would gate every tool call twice, so remove it
+   as listed above if it is listed, under User or Project packages.
+   Remove `npm:pi-browser-use`: the bundled `user-browser` skill replaces
+   it.
 
 3. Run `pi list` again. None of the packages removed in step 2 appear.
 

@@ -69,8 +69,8 @@ shipped policy:
   than `chmod +x`, `u+x`, `600`, and `700`, destroying cloud resources
   (delete and destroy, not creation), and `git filter-branch`. Deleting
   asks (`rm`/`rmdir`), except that removals targeting home paths, `..`
-  escapes, braces or a trailing slash are denied outright; a target under
-  `/tmp` (one level) or with a `worktree` segment runs, as does `rm`
+  escapes, braces or a trailing slash are denied outright; a removal
+  naming only a `/tmp` target runs, as does `rm`
   inside a ticket worktree (the ticket link below, which only ever sees
   asks, never denies);
 - asks before actions others can see — pushes, merges, tags, installs,

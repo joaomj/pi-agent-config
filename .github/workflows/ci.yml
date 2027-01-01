@@ -49,6 +49,8 @@ jobs:
         run: shellcheck --severity=error scripts/*.sh evals/run.sh evals/tasks/*/setup.sh evals/tasks/*/check.sh ci/ai-review/*.sh
       - name: Permission policy config checks
         run: scripts/check-permission-policy.sh
+      - name: Session miner fixture test
+        run: python3 skills/tooling/improve-me/scripts/test_mine_sessions.py
       - name: Swarm subagent trust guard checks
         run: scripts/check-subagent-trust-guard.sh
       - name: Worktree cleanup checks

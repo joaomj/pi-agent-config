@@ -489,15 +489,40 @@
         "action": "deny",
         "reason": "This command prints secrets into the conversation."
       },
+      "env -S*gh auth token*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
+      "env --split-string*gh auth token*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
+      "env -C*gh auth token*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
+      "env -S*printenv*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
+      "env --split-string*printenv*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
+      "env -C*printenv*": {
+        "action": "deny",
+        "reason": "This command prints secrets into the conversation."
+      },
       "pass show*": {
         "action": "deny",
         "reason": "This command prints secrets into the conversation."
       },
       "rm /tmp/*": "allow",
+      "rm -f /tmp/*": "allow",
+      "rm -r /tmp/*": "allow",
+      "rm -rf /tmp/*": "allow",
+      "rm -fr /tmp/*": "allow",
       "rmdir /tmp/*": "allow",
-      "rm */tmp/*": "allow",
-      "rm *worktree*": "allow",
-      "rm *worktree*..*": "deny",
       "kubectl *delete*": "deny",
       "helm *uninstall*": "deny",
       "terraform *destroy*": "deny",

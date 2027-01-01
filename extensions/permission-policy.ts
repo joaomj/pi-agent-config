@@ -16,6 +16,12 @@
  * comes back; to turn one off, give its pattern another action in
  * `config.local.json`.
  *
+ * An unstamped `config.json` on an account that passed through the former
+ * home gate is not a hand edit: it is the leftover of the standalone add-on
+ * the home gate replaced, and adopting its differences would resurrect rules
+ * that migration dropped. There the home gate's `local.json` is the
+ * account's current rules, adopted once instead (see below).
+ *
  * It writes only when the result changes, so a second start changes nothing.
  */
 
@@ -34,6 +40,7 @@ const OLD_POLICY_DIR = join(AGENT_DIR, "extensions", "permission-gate");
 const CONFIG = join(POLICY_DIR, "config.json");
 const LOCAL = join(POLICY_DIR, "config.local.json");
 const STAMP = join(POLICY_DIR, ".config.json.sha256");
+const ADOPTED_HOME_GATE = join(POLICY_DIR, ".home-gate-adopted");
 const SHIPPED = join(dirname(dirname(fileURLToPath(import.meta.url))), "permissions", "pi-permission-system.json");
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
@@ -95,25 +102,40 @@ export default function () {
   // Adopt the former gate's overrides once. Its shipped rules are replaced
   // by ours, so only the account's own local.json carries over (as
   // config.local.json), minus the rule that made every commit prompt:
-  // commits are allowed by the shipped policy and must never ask.
-  if (!existsSync(LOCAL)) {
-    const oldLocal = read(join(OLD_POLICY_DIR, "local.json"));
-    if (oldLocal) {
-      local = oldLocal;
+  // commits are allowed by the shipped policy and must never ask. An account
+  // that passed through the home gate (its config.json or local.json is
+  // there) holds its current rules in that local.json; anything left in
+  // this directory from the standalone add-on before it is superseded, so
+  // the adopted rules replace a stale config.local.json rather than being
+  // skipped because one exists. The marker keeps adoption to one start, so
+  // a rule later deleted from config.local.json stays deleted.
+  const oldLocal = read(join(OLD_POLICY_DIR, "local.json"));
+  const hadHomeGate = oldLocal !== undefined || existsSync(join(OLD_POLICY_DIR, "config.json"));
+  if (!existsSync(ADOPTED_HOME_GATE)) {
+    if (hadHomeGate) {
+      local = oldLocal ?? {};
       const bash = local.permission && isMap(local.permission) && isMap(local.permission.bash) ? local.permission.bash : undefined;
       if (bash?.["git commit*"] === "ask") delete bash["git commit*"];
       mkdirSync(POLICY_DIR, { recursive: true });
       writeFileSync(LOCAL, render(local));
     }
+    mkdirSync(POLICY_DIR, { recursive: true });
+    writeFileSync(ADOPTED_HOME_GATE, "1\n");
   }
 
   const current = existsSync(CONFIG) ? readFileSync(CONFIG, "utf8") : undefined;
   const stamp = existsSync(STAMP) ? readFileSync(STAMP, "utf8").trim() : undefined;
   if (current !== undefined && sha256(current) !== stamp) {
-    const edits = difference(read(CONFIG)!, merge(shipped, local));
-    if (Object.keys(edits).length > 0) {
-      local = merge(local, edits);
-      writeFileSync(LOCAL, render(local));
+    // Only a stamped file can be a hand edit of ours, or a hand-made policy
+    // on an account that never had the home gate. An unstamped file on a
+    // home-gate account is the stale add-on leftover described above: keep
+    // it as .bak, but do not merge its rules into config.local.json.
+    if (stamp !== undefined || !hadHomeGate) {
+      const edits = difference(read(CONFIG)!, merge(shipped, local));
+      if (Object.keys(edits).length > 0) {
+        local = merge(local, edits);
+        writeFileSync(LOCAL, render(local));
+      }
     }
     copyFileSync(CONFIG, `${CONFIG}.bak`);
   }

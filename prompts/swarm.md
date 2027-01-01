@@ -54,7 +54,15 @@ user's edits win). If an existing file's `tools` line lacks `fffind`,
 STOP before launching anything and report it: without an extension
 tool, `pi-lean-sub` runs the child with no extensions at all — no
 permission gate, no search tools — and read-only becomes only the
-brief's say-so. Do not launch and warn afterwards.
+brief's say-so. Likewise, if an existing `swarm-worker.md` lacks the
+`permission:` block below (the normal case on a machine that bootstrapped
+its worker before that block existed — the block is only written with a
+new file, and existing files are never overwritten), STOP before
+launching anything and report it: without the block the worker gets only
+the main session's ask-level policy, forwarded here and denied only after
+a 10-minute timeout. Tell the user to add the block below to the file, or
+delete the file so the next launch rewrites it. Do not launch and warn
+afterwards.
 
 Project files can escape these checks, so before launching:
 
@@ -87,8 +95,13 @@ permission:
     "gh pr create*": deny
     "gh pr merge*": deny
     "npm install*": deny
+    "npm i*": deny
     "pnpm install*": deny
+    "pnpm i*": deny
     "yarn install*": deny
+    "bun install*": deny
+    "uv pip install*": deny
+    "python* -m pip install*": deny
     "pip install*": deny
     "pip3 install*": deny
     "rm *": deny

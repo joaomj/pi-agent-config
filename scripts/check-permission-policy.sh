@@ -69,6 +69,30 @@ cat > "${mig}/extensions/permission-gate/local.json" <<'JSON'
 {"permission":{"bash":{"git commit*":"ask","my-router *":"deny"}}}
 JSON
 start "${mig}"
+
+# Stale add-on leftover: an account that passed through the home gate can
+# still hold the standalone add-on's files in this directory. Its unstamped
+# config.json must not be adopted as a hand edit (that would resurrect e.g.
+# an old allow-push), its stale config.local.json must not block adoption,
+# and the home gate's current rules must win.
+stale="${work}/stale"
+mkdir -p "${stale}/extensions/permission-gate" "${stale}/extensions/pi-permission-system"
+cat > "${stale}/extensions/permission-gate/local.json" <<'JSON'
+{"permission":{"bash":{"git commit*":"ask","my-home-rule *":"deny"}}}
+JSON
+jq '.permission.bash["git push*"] = "allow" | .permission.bash["stale-rule *"] = "deny"' "${shipped}" > "${stale}/extensions/pi-permission-system/config.json"
+cat > "${stale}/extensions/pi-permission-system/config.local.json" <<'JSON'
+{"permission":{"bash":{"ancient-rule *":"allow"}}}
+JSON
+start "${stale}"
+sdir="${stale}/extensions/pi-permission-system"
+[[ "$(rule "${sdir}/config.json" bash 'my-home-rule *')" == '"deny"' ]] || fail "a home-gate rule was lost to a stale add-on config.local.json"
+[[ "$(rule "${sdir}/config.json" bash 'git push*')" == '"ask"' ]] || fail "a stale add-on rule overrode the shipped ask-before-push rule"
+[[ "$(jq -c '.permission.bash["stale-rule *"] // "absent"' "${sdir}/config.local.json")" == '"absent"' ]] || fail "a stale add-on config rule was adopted into config.local.json"
+[[ "$(jq -c '.permission.bash["ancient-rule *"] // "absent"' "${sdir}/config.local.json")" == '"absent"' ]] || fail "a stale add-on local rule survived home-gate adoption"
+[[ "$(jq -c '.permission.bash["git commit*"] // "absent"' "${sdir}/config.local.json")" == '"absent"' ]] || fail "stale migration kept the commit-asking rule"
+[[ -e "${sdir}/config.json.bak" ]] || fail "no backup of the stale config.json"
+
 jq -e '.permission.bash["my-router *"] == "deny"' "${mig}/extensions/pi-permission-system/config.local.json" > /dev/null || fail "the former gate's local rule was not adopted"
 [[ "$(jq -c '.permission.bash["git commit*"] // "absent"' "${mig}/extensions/pi-permission-system/config.local.json")" == '"absent"' ]] || fail "migration kept the commit-asking rule"
 
@@ -184,7 +208,58 @@ process.exit(bad ? 1 : 0);
 EOF
 "${jiti}" "${work}/gate-strict-probe.ts" || fail "an outer deny rule for -c shells was overwritten by an allowed payload"
 
+
+# Public-surface smoke: the probes above compose upstream internals by hand,
+# so also drive the bundled gate through the service surface extensions use
+# (LocalPermissionsService.checkPermission, backed by the real resolver,
+# session rules and per-agent frontmatter loading). One ask, one deny, one
+# session grant, and per-agent denies from the actual swarm-worker template
+# in prompts/swarm.md. Forwarding to a parent session is upstream's tested
+# surface and is not exercised here.
+mkdir -p "${work}/gate/agents"
+awk '/swarm-worker\.md`:/{f=1; next} f && /^```$/{c++; if (c==2) exit; next} f && c==1 {print}' "${repo_root}/prompts/swarm.md" > "${work}/gate/agents/swarm-worker.md"
+grep -q '"git push\*": deny' "${work}/gate/agents/swarm-worker.md" || fail "could not extract the swarm-worker template for the service smoke"
+cat > "${work}/gate-service-probe.ts" <<EOF
+const base = "${repo_root}/node_modules/@gotgenes/pi-permission-system/src";
+const { PermissionManager } = await import(base + "/policy/permission-manager.ts");
+const { PermissionResolver } = await import(base + "/policy/permission-resolver.ts");
+const { SessionRules } = await import(base + "/session/session-rules.ts");
+const { LocalPermissionsService } = await import(base + "/service/permissions-service.ts");
+const { ToolInputFormatterRegistry } = await import(base + "/tool-input/tool-input-formatter-registry.ts");
+const { ToolAccessExtractorRegistry } = await import(base + "/tool-input/tool-access-extractor-registry.ts");
+const { AuthorizerRegistry } = await import(base + "/authority/authorizer-registry.ts");
+const { PathNormalizer } = await import(base + "/path/path-normalizer.ts");
+const { posixPathFlavor } = await import(base + "/path/path-flavor.ts");
+const { warmBashParser } = await import(base + "/access-intent/bash/parser.ts");
+await warmBashParser();
+const mgr: any = new PermissionManager({ agentDir: "${work}/gate" });
+mgr.configureForCwd("${work}/gate-work");
+const sessionRules: any = new SessionRules();
+const resolver: any = new PermissionResolver(mgr, sessionRules);
+const normalizer: any = new PathNormalizer(posixPathFlavor, "${work}/gate-work");
+const svc: any = new LocalPermissionsService(resolver, { getPathNormalizer: () => normalizer },
+  new ToolInputFormatterRegistry(), new ToolAccessExtractorRegistry(), new AuthorizerRegistry());
+let bad = 0;
+const expect = (label: string, got: string, want: string) => {
+  if (got !== want) { bad++; console.error(\`service smoke: \${label} expected \${want}, got \${got}\`); }
+};
+expect("ask: git push", svc.checkPermission("bash", "git push origin main").state, "ask");
+expect("deny: gh auth token", svc.checkPermission("bash", "gh auth token").state, "deny");
+expect("deny: env -S gh auth token", svc.checkPermission("bash", 'env -S "gh auth token"').state, "deny");
+sessionRules.approve("bash", "git push*", "prompt");
+expect("session grant: git push", svc.checkPermission("bash", "git push origin main").state, "allow");
+sessionRules.clear();
+expect("ask again after grant cleared", svc.checkPermission("bash", "git push origin main").state, "ask");
+expect("swarm-worker deny: git push", svc.checkPermission("bash", "git push origin main", "swarm-worker").state, "deny");
+expect("swarm-worker deny: npm i", svc.checkPermission("bash", "npm i evil", "swarm-worker").state, "deny");
+expect("swarm-worker deny: bun install", svc.checkPermission("bash", "bun install", "swarm-worker").state, "deny");
+expect("swarm-worker deny: rm", svc.checkPermission("bash", "rm -rf scratch", "swarm-worker").state, "deny");
+expect("no agent: npm i asks", svc.checkPermission("bash", "npm i evil").state, "ask");
+process.exit(bad ? 1 : 0);
+EOF
+"${jiti}" "${work}/gate-service-probe.ts" || fail "the bundled gate's service surface misjudged the smoke set (ask/deny/session grant/swarm-worker deny)"
+
 if ((failures > 0)); then
   exit 1
 fi
-echo "OK: new account, second start, hand-made policy, later edit, former gate migration, and shipped bash/MCP policy probes under the bundled gate"
+echo "OK: new account, second start, hand-made policy, later edit, former gate migration, stale add-on leftover, service smoke (ask/deny/session grant/per-agent deny), and shipped bash/MCP policy probes under the bundled gate"

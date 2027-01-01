@@ -179,15 +179,11 @@ export default function (pi: ExtensionAPI) {
     try {
       const check = permissionsService(ctx)?.checkPermission("bash", command);
       if (check?.state === "allow") return true;
-      // The shipped policy denies every `rm`/`rmdir` outright, but the link
-      // is the authority for removals inside the worktree (the former
-      // gate's rm verdict made those ask-level here). A deny from any
-      // other rule still wins.
-      const askLike =
-        check?.state === "ask" ||
-        (check?.state === "deny" && (check.matchedPattern === "rm *" || check.matchedPattern === "rmdir *"));
+      // Only an ask reaches the link: the shipped policy asks (never
+      // denies) for `rm`/`rmdir`, so a deny here is an account rule, and an
+      // account's explicit deny wins over the link.
       return (
-        askLike &&
+        check?.state === "ask" &&
         disposeLink !== undefined &&
         sameDirectory(sessionCwd, worktree) &&
         isRoutine(command, worktree)

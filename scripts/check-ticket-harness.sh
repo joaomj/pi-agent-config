@@ -6,14 +6,15 @@
 #    agent continue; once it passes, the run settles.
 # 2. A resumed session reloads the contract from the file.
 # 3. A done command the permission policy asks about is never run by the
-#    harness, and continuations stop at the cap; one the link allows runs.
+#    harness, and continuations stop at the cap; one the link allows runs;
+#    an account-wide `rm` deny is never overridden by the link.
 # 4. A committed line that names the ticket key makes the agent continue; a
 #    similar key, such as T-20 for T-2, does not.
 # 5. In the contract's worktree the permission link allows a routine command
 #    that would otherwise ask (and, in print mode, be denied); a non-routine
 #    command, a path outside the worktree, a chain that leaves the worktree,
 #    a dash path after --, a symlink/.. escape, a chmod --reference target,
-#    and a session elsewhere still ask.
+#    a mixed chain runs only its routine units, and a session elsewhere still ask.
 # 6. ask_user is blocked while a contract holds.
 # 7. A command that failed the same way 3 times is blocked the 4th time.
 # 8. Once the time budget is spent, tool calls are blocked and the run ends
@@ -140,6 +141,17 @@ contract 'rm canary'
 run '[{"text":"Finished."}]'
 [[ -e "${repo}/canary" ]] && die "the harness did not run a done command the link allows"
 [[ ${requests} -eq 1 ]] || die "link done check: expected 1 model request, got ${requests}"
+# An account-wide `rm` deny in config.local.json wins over the link: the
+# harness must not run the routine in-worktree removal anyway.
+touch "${repo}/canary"
+mkdir -p "${PI_CODING_AGENT_DIR}/extensions/pi-permission-system"
+printf '{"permission":{"bash":{"rm *":"deny"}}}\n' > "${PI_CODING_AGENT_DIR}/extensions/pi-permission-system/config.local.json"
+contract 'rm canary'
+run '[{"text":"Finished."}]'
+[[ -e "${repo}/canary" ]] || die "the harness ran a done command the account policy denies outright"
+[[ ${requests} -eq 3 ]] || die "account deny: expected 3 model requests (1 finish, 2 continuations), got ${requests}"
+grep -q 'cannot run the done check' <<<"$(nth 2)" || die "account deny: the model was not told to run the done check itself"
+rm "${PI_CODING_AGENT_DIR}/extensions/pi-permission-system/config.local.json"
 echo "OK: a done command that needs a prompt is not run, one the link allows runs, and continuations stop at 2"
 
 # 4. An added line that names the key.
@@ -199,6 +211,25 @@ rm "${repo}/up" "${repo}/mode-link"
 [[ -d "${repo}/keepdir" ]] || die "link: a non-routine command ran without a prompt"
 rm "${repo}/keepdir/model-link"
 rmdir "${repo}/keepdir"
+# A mixed chain: allow_units narrows the ask to the non-routine unit (the
+# push) instead of deciding the whole call. Upstream then prompts for the
+# remainder alone, so in print mode the whole call is denied and neither
+# unit runs; the narrowing itself is the observable: the review log records
+# the routine unit allowed and the push remaining. A defer-all regression
+# records no narrowing; an allow-all regression runs the push.
+git init -q --bare "${work}/remote.git"
+git -C "${repo}" remote add origin "${work}/remote.git"
+touch "${repo}/chain-scratch"
+contract true T-5
+run "[$(bash_step 'rm chain-scratch && git push origin HEAD:refs/heads/pushed-marker'), {\"text\":\"Finished.\"}]"
+[[ -e "${repo}/chain-scratch" ]] || die "allow_units: a unit of a denied mixed chain ran"
+git -C "${work}/remote.git" show-ref --verify -q refs/heads/pushed-marker \
+  && die "allow_units: the non-routine push unit of a mixed chain ran without a prompt"
+review_log="${PI_CODING_AGENT_DIR}/extensions/pi-permission-system/logs/pi-permission-system-permission-review.jsonl"
+grep -q '"event":"authorizer_units_allowed".*"allowedUnits":\["rm chain-scratch"\]' "${review_log}" \
+  || die "allow_units: the routine unit was not narrowed out of the mixed chain's ask"
+grep -q '"remainingUnits":\["git push origin HEAD:refs/heads/pushed-marker"\]' "${review_log}" \
+  || die "allow_units: the push unit was not the remainder of the mixed chain's ask"
 other="${work}/other"
 git init -q "${other}"
 git -C "${other}" -c user.name=check -c user.email=check@example.invalid commit -q --allow-empty -m init

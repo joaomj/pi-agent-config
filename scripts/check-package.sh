@@ -195,6 +195,25 @@ grep -qiF 'also registers the "subagent" tool' <<<"${proj_out}" || die "duplicat
 grep -qiF "pi remove -l 'npm:pi-subagents'" <<<"${proj_out}" \
   || die "duplicate-guard error does not name the pi remove -l command for the project pi-subagents entry"
 
+# A separate @gotgenes/pi-permission-system entry alongside the bundled
+# copy gates every tool call twice instead of failing to start; the guard
+# must name it and its removal command (stub local package, as above).
+mkdir -p "${work}/stub-gotgenes"
+printf '{\n  "name": "@gotgenes/pi-permission-system",\n  "version": "0.0.0",\n  "type": "module",\n  "pi": {"extensions": ["./index.ts"]}\n}\n' > "${work}/stub-gotgenes/package.json"
+printf 'export default function () {}\n' > "${work}/stub-gotgenes/index.ts"
+node - "${dup_settings}" "${work}/stub-gotgenes" <<'NODEEOF'
+import { readFileSync, writeFileSync } from "node:fs";
+const [settingsPath, extra] = process.argv.slice(2);
+const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+settings.packages = [...(settings.packages ?? []), extra];
+writeFileSync(settingsPath, `${JSON.stringify(settings)}\n`);
+NODEEOF
+perm_out="$(cd "${work}" && pi --no-session -p "hi" 2>&1 || true)"
+cp "${work}/settings.json.before-dup" "${dup_settings}"
+grep -qiF 'also runs the permission gate' <<<"${perm_out}" || die "duplicate-guard did not fire on a separate @gotgenes/pi-permission-system entry"
+grep -qiF "pi remove '${work}/stub-gotgenes'" <<<"${perm_out}" \
+  || die "duplicate-guard error does not name the pi remove command for the separate permission-system entry"
+
 # No skill may ship with frontmatter Pi cannot parse; Pi warns at startup and
 # drops the skill instead of failing the run. Validate the installed skills
 # with Pi's own loader, since neither --help nor print mode reports skill

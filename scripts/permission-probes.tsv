@@ -5,9 +5,9 @@
 # scripts/check-permission-policy.sh). Rows where its wrapper floors or
 # executed-command tightening decide differently from the former home
 # gate are marked by their new expected state: benign `bash -c`/`eval`/
-# `env`-wrapped commands ask instead of allowing, `env -S` payloads ask
-# instead of denying (the prompt shows the payload; headless denies), and
-# xargs/find-exec/Kubectl-with-unknown-option deletions deny outright.
+# `env`-wrapped commands ask instead of allowing, and xargs/find-exec/
+# Kubectl-with-unknown-option deletions deny outright. `env -S`/`-C`/
+# `--split-string` secret payloads deny by explicit pattern.
 deny	git add -A
 deny	git add --all
 deny	git add .
@@ -142,6 +142,11 @@ deny	rm -rf ~/projects/real-repo /tmp/x
 deny	rm -rf $HOME/projects/real-repo
 deny	rm -rf /tmp/../etc/x
 deny	rm -rf /{worktree,etc}
+ask	rm -rf /srv/prod-data /tmp/y
+ask	rm -rf /etc/cron.d/x /tmp/y
+ask	rm -rf /srv/prod-data worktree-scratch
+ask	rm -rf /tmp/x /srv/prod-data
+ask	rm /tmp/x /srv/prod-data
 deny	rm -rf /tmp/{x,../y}
 deny	env gh auth token
 deny	env printenv
@@ -177,19 +182,19 @@ ask	env -u FOO git push
 deny	timeout --foreground 1 gh auth token
 allow	timeout --preserve-status 1 rm -rf /tmp/x
 ask	timeout --verbose 1 git push origin main
-ask	env -S "gh auth token"
-ask	env --split-string "gh auth token"
-ask	env -C /tmp gh auth token
+deny	env -S "gh auth token"
+deny	env --split-string "gh auth token"
+deny	env -C /tmp gh auth token
 ask	nice -n5 git push origin main
 deny	kubectl --cache-dir /tmp delete pod api
 deny	helm --burst-limit 10 uninstall release
 deny	aws --ca-bundle /tmp/ca s3 rb s3://bucket
 deny	kubectl --unknownflag value delete pod api
-ask	env -S "-i" gh auth token
+deny	env -S "-i" gh auth token
 ask	env -S "-i" rm -rf /tmp/x
-ask	env --split-string "-C /tmp" gh auth token
-ask	env -S "-u FOO" gh auth token
-ask	env -S "" gh auth token
+deny	env --split-string "-C /tmp" gh auth token
+deny	env -S "-u FOO" gh auth token
+deny	env -S "" gh auth token
 deny	/usr/bin/env gh auth token
 ask	/usr/bin/env git push origin main
 deny	/usr/bin/timeout 5 gh auth token
@@ -202,7 +207,7 @@ ask	setsid rm -rf /tmp/x
 ask	flock /tmp/lock rm -rf /tmp/x
 ask	watch -n1 ls
 deny	aws s3 rm s3://bucket/file
-ask	env -S '' gh auth token
-ask	env -S "-i" gh auth token; )
+deny	env -S '' gh auth token
+deny	env -S "-i" gh auth token; )
 ask	/usr/bin/env rm -rf /tmp/x; for
 ask	nice -n5 git push origin main; done
