@@ -82,7 +82,6 @@ versions.lock
 !/extensions/detached-promotion.ts
 !/extensions/detached-runner.mjs
 !/extensions/fast-compaction.ts
-!/extensions/plan-mode-default.ts
 !/extensions/subagent-trust-guard.ts
 !/extensions/model-policy.ts
 !/extensions/worktree-cleanup.ts
