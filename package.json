@@ -50,6 +50,7 @@
       "extensions/session-auto-name.ts",
       "extensions/shared-rules.ts",
       "extensions/ticket-harness.ts",
+      "extensions/decision-authorizer.ts",
       "node_modules/@ff-labs/pi-fff/src/index.ts",
       "node_modules/pi-lean-sub/index.ts",
       "extensions/detached-promotion.ts",
