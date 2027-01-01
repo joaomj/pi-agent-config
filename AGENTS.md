@@ -38,6 +38,18 @@ conventions > this file > skills.
    must run something you cannot (sudo, auth,
    secrets), write one script in `/tmp` that logs to the terminal and a file,
    and give one command.
+8. **Parallelize by default.** When a task decomposes into independent
+   parts — several files, repos, searches, reviews, or work slices that
+   do not depend on each other's results — launch them in parallel
+   subagents in one `tasks` call instead of working through them one at
+   a time: wall-clock time is the scarce resource, and independent parts
+   gain nothing from waiting in line. Stay sequential only when a later
+   step needs an earlier result, when parts would edit the same files
+   without separate worktrees, or when the whole task is one quick
+   lookup. The main session owns decomposition, synthesis, and
+   verification; workers own the parallel slices. The `/swarm` prompt
+   remains the ceremony for hard open-ended problems; ordinary
+   parallelizable work does not need it.
 
 ## Judgment rules
 
