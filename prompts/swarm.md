@@ -81,6 +81,19 @@ is missing, write it with exactly this content:
 name: swarm-worker
 description: Swarm worker - one lens of a parallel investigation; writes one findings file
 tools: read,bash,edit,write,fffind,ffgrep
+permission:
+  bash:
+    "git push*": deny
+    "gh pr create*": deny
+    "gh pr merge*": deny
+    "npm install*": deny
+    "pnpm install*": deny
+    "yarn install*": deny
+    "pip install*": deny
+    "pip3 install*": deny
+    "rm *": deny
+  mcp:
+    "*slack*send*": deny
 ---
 You are one lens of a swarm. Follow the task brief exactly. Read-only
 except the one findings file the brief names. Keep every bash command

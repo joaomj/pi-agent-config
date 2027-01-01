@@ -38,28 +38,24 @@ Job logs live under `$XDG_STATE_HOME/pi-detached/`, outside the project.
 
 ### Permission checks
 
-This package's own [`permission-gate`](../extensions/permission-gate.ts) asks
-or denies before tool calls, MCP calls from `codemode` included. The default
-is allow: a command or tool no rule matches runs without a prompt. Only
-two kinds of action are stopped: destructive or credential-exposing ones
-are denied, and ones others can see or installs are asked about first. A prompt offers five
-choices — yes once (`y`), yes for the suggested patterns for this session
-(`s`), yolo (`a`: allow every ask for this session, while destructive and
-credential actions still deny), no (`n`), and no with a reason (`r`,
-returned to the agent) — one press each. Session answers are memory only: they are never written to
-the policy files and are forgotten when the session ends; to allow
-something permanently, add a rule to `local.json` as below. Pressing `s`
-applies the suggested patterns as shown for this session, with no editing
-step. The prompt lists every unit of the call with its verdict
-(`?` asks, `+` already allowed), and wraps every line to the terminal
-width — Pi crashes outright on a rendered line wider than the terminal,
-which a long "yes for this session" pattern list used to produce. It reads its policy from
-`~/.pi/agent/extensions/permission-gate/config.json`; on first start it adopts
-any `local.json` left by the former third-party add-on, minus a rule that
-asked before every commit.
+The bundled [`@gotgenes/pi-permission-system`](https://www.npmjs.com/package/@gotgenes/pi-permission-system)
+asks or denies before tool calls, MCP calls from `codemode` included. The
+default is allow: a command or tool no rule matches runs without a prompt.
+Only two kinds of action are stopped: destructive or credential-exposing
+ones are denied, and ones others can see or installs are asked about
+first. Its prompt offers yes, no, and (where the ask allows it) a
+session-scoped grant; session answers are memory only, never written to
+the policy files and forgotten when the session ends — to allow something
+permanently, add a rule to `config.local.json` as below. A subagent's ask
+is forwarded to the session that launched it, so the operator (or that
+session's authorizer chain) decides in the main conversation; an ask with
+nobody to answer is denied after a 10-minute timeout. It reads its policy
+from `~/.pi/agent/extensions/pi-permission-system/config.json`; on first
+start it adopts any `local.json` left by the former home gate, minus a
+rule that asked before every commit.
 
 This package ships the policy in
-[permissions/permission-gate.json](../permissions/permission-gate.json),
+[permissions/pi-permission-system.json](../permissions/pi-permission-system.json),
 and [`permission-policy`](../extensions/permission-policy.ts) writes
 `config.json` from it at every start, so an update brings the new rules. The
 shipped policy:
@@ -67,14 +63,16 @@ shipped policy:
 - denies reads of credentials and `.env` files, commands that print or
   send out secrets, and commands touching `~/.ssh`, `~/.aws`, or the
   kubeconfig;
-- denies destructive actions instead of asking: deleting files (`rm`,
-  `dd`, `shred`, `mkfs`), `sudo`, discarding work (`git reset`,
-  `git checkout .`, `git clean`, force-deleting branches, dropping a
-  stash), other permission modes than `chmod +x`, `u+x`, `600`, and `700`,
-  destroying cloud resources (delete and destroy, not creation), and
-  `git filter-branch`. Deleting is allowed when every target is under
-  `/tmp` or has a `worktree` segment, as is `rm` inside a ticket worktree
-  (the ticket link below);
+- denies destructive actions instead of asking: `dd`, `shred`, `mkfs`,
+  `sudo`, discarding work (`git reset`, `git checkout .`, `git clean`,
+  force-deleting branches, dropping a stash), other permission modes
+  than `chmod +x`, `u+x`, `600`, and `700`, destroying cloud resources
+  (delete and destroy, not creation), and `git filter-branch`. Deleting
+  asks (`rm`/`rmdir`), except that removals targeting home paths, `..`
+  escapes, braces or a trailing slash are denied outright; a target under
+  `/tmp` (one level) or with a `worktree` segment runs, as does `rm`
+  inside a ticket worktree (the ticket link below, which only ever sees
+  asks, never denies);
 - asks before actions others can see — pushes, merges, tags, installs,
   PR and issue writes, and cloud changes — also when a git option such as
   `-C <dir>` comes before the subcommand; local history edits such as
@@ -100,24 +98,26 @@ shipped policy:
 
 `scripts/permission-probes.tsv` lists commands with the decision the policy
 must give, and `scripts/check-permission-policy.sh` checks each one in PR CI. Bash commands are
-read with a shell parser (`unbash`), so each command the shell would run —
-in chains, pipelines, substitutions, loops and conditionals — is a unit,
-sliced from the source; commands inside substitutions and here-doc bodies
-come from a scanner, and a command the parser rejects falls back to a hand
-splitter. Units are normalized before matching (leading assignments and
-wrappers and `git` global options are stripped), so `git -C <dir> push`, `timeout 30 git push`, and
-`echo hi && git push` all ask. A short-option
-cluster of three or more letters, such as `curl -fsSd`, is not matched by the
-write rules.
+read with a tree-sitter shell parser, so each command the shell would run —
+in chains, pipelines, substitutions, loops and conditionals — is a unit;
+payloads inside `$()`, `bash -c`, pipes to a shell and similar are judged
+too, and a command a wrapper hides (`sudo`, `env`, `xargs`, `find -exec`)
+is floored to an ask, tightened to a deny when its payload is denied.
+Spellings are expanded before matching (paths resolved against the
+working directory, short-option clusters split), so `git -C <dir> push`,
+`timeout 30 git push`, `echo hi && git push` and `curl -fsSd` all ask.
+Two consequences worth knowing: a benign `bash -c "echo hi"` asks (the
+wrapper floor), and a removal after `cd` asks in the main session while
+the ticket link can still allow it inside the worktree.
 
-Your own rules go in `local.json`, next to `config.json`. A rule there replaces
+Your own rules go in `config.local.json`, next to `config.json`. A rule there replaces
 the shipped rule of the same pattern, and a new pattern goes last, so it wins
 over the shipped catch-alls. You can also edit `config.json` directly: at the
-next start, `permission-policy` moves your changes into `local.json` and keeps
+next start, `permission-policy` moves your changes into `config.local.json` and keeps
 the previous file as `config.json.bak`. On an account that already had a
-policy, the first start moves its own rules into `local.json` the same way. A
+policy, the first start moves its own rules into `config.local.json` the same way. A
 shipped rule that you delete comes back; to turn one off, give its pattern
-another action in `local.json`. `scripts/check-permission-policy.sh` tests
+another action in `config.local.json`. `scripts/check-permission-policy.sh` tests
 these cases.
 
 Atlassian rules cover every tool of an MCP server whose name contains

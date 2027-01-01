@@ -1,18 +1,20 @@
 /**
  * Keeps the permission policy current with the package on every account.
  *
- * The permission gate reads only `config.json` in its directory, so this
- * extension writes that file at startup: the policy this package ships, with
- * the account's own rules from `local.json` merged over it. An account rule
- * replaces the shipped rule of the same pattern in place, and a new pattern is
- * appended, so it wins over the shipped catch-alls (the last matching pattern
- * wins). Settings outside `permission` merge the same way.
+ * The bundled `@gotgenes/pi-permission-system` reads `config.json` (and
+ * `config.local.json`) in its directory, so this extension writes that file
+ * at startup: the policy this package ships, with the account's own rules
+ * from `config.local.json` merged over it. An account rule replaces the
+ * shipped rule of the same pattern in place, and a new pattern is appended,
+ * so it wins over the shipped catch-alls (the last matching pattern wins).
+ * Settings outside `permission` merge the same way.
  *
  * `config.json` stays editable. When it differs from the last file this
- * extension wrote, the differences move into `local.json` first, and the old
- * file is kept as `config.json.bak`. That also adopts an account that set up
- * its policy by hand. A shipped rule that the account deleted comes back; to
- * turn one off, give its pattern another action in `local.json`.
+ * extension wrote, the differences move into `config.local.json` first, and
+ * the old file is kept as `config.json.bak`. That also adopts an account
+ * that set up its policy by hand. A shipped rule that the account deleted
+ * comes back; to turn one off, give its pattern another action in
+ * `config.local.json`.
  *
  * It writes only when the result changes, so a second start changes nothing.
  */
@@ -26,13 +28,13 @@ import { fileURLToPath } from "node:url";
 type Policy = Record<string, unknown> & { permission?: Record<string, unknown> };
 
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-const POLICY_DIR = join(AGENT_DIR, "extensions", "permission-gate");
-// The former third-party add-on's directory, adopted once on migration.
-const OLD_POLICY_DIR = join(AGENT_DIR, "extensions", "pi-permission-system");
+const POLICY_DIR = join(AGENT_DIR, "extensions", "pi-permission-system");
+// The former home-gate directory, adopted once on migration.
+const OLD_POLICY_DIR = join(AGENT_DIR, "extensions", "permission-gate");
 const CONFIG = join(POLICY_DIR, "config.json");
-const LOCAL = join(POLICY_DIR, "local.json");
+const LOCAL = join(POLICY_DIR, "config.local.json");
 const STAMP = join(POLICY_DIR, ".config.json.sha256");
-const SHIPPED = join(dirname(dirname(fileURLToPath(import.meta.url))), "permissions", "permission-gate.json");
+const SHIPPED = join(dirname(dirname(fileURLToPath(import.meta.url))), "permissions", "pi-permission-system.json");
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -90,10 +92,10 @@ export default function () {
   const shipped = read(SHIPPED);
   if (!shipped) throw new Error(`pi-agent-config: the shipped policy ${SHIPPED} is missing; reinstall the package.`);
   let local = read(LOCAL) ?? {};
-  // Adopt the former add-on's overrides once. Its shipped rules are replaced
-  // by ours, so only the account's own local.json carries over, minus the
-  // rule that made every commit prompt: commits are allowed by the shipped
-  // policy and must never ask.
+  // Adopt the former gate's overrides once. Its shipped rules are replaced
+  // by ours, so only the account's own local.json carries over (as
+  // config.local.json), minus the rule that made every commit prompt:
+  // commits are allowed by the shipped policy and must never ask.
   if (!existsSync(LOCAL)) {
     const oldLocal = read(join(OLD_POLICY_DIR, "local.json"));
     if (oldLocal) {

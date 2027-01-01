@@ -120,7 +120,7 @@ EOF
 note "Starting Pi with the package"
 (cd "${work}" && pi --no-session -e "${work}/provider.ts" --model check/m -p "hi") > "${work}/run.log" 2>&1 || true
 [[ -s "${work}/request.json" ]] || { cat "${work}/run.log" >&2; die "Pi sent no model request"; }
-[[ -e "${canary}" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load permission-gate before foreground-limit in package.json"
+[[ -e "${canary}" ]] || die "a bash call with timeout 600 ran 'rm' without a permission check; load pi-permission-system before foreground-limit in package.json"
 
 
 installed="$(dirname "$(find "${PI_CODING_AGENT_DIR}" -path '*/pi-agent-config/package.json' -not -path '*/node_modules/*' | head -n 1)")"
@@ -139,8 +139,8 @@ browse_version="$("${installed}/skills/tooling/user-browser/scripts/browse" vers
   || die "scripts/browse printed '${browse_version}', expected the pinned @opencode/browse ${browse_pinned}"
 fi
 
-policy="${PI_CODING_AGENT_DIR}/extensions/permission-gate/config.json"
-git -C "${repo_root}" show "${commit}:permissions/permission-gate.json" | cmp -s "${policy}" - \
+policy="${PI_CODING_AGENT_DIR}/extensions/pi-permission-system/config.json"
+git -C "${repo_root}" show "${commit}:permissions/pi-permission-system.json" | cmp -s "${policy}" - \
   || die "a new account did not get the shipped permission policy at ${policy}"
 
 if (( FULL )); then
@@ -268,8 +268,8 @@ d=json.load(sys.stdin)
 entry=d[0] if isinstance(d,list) else next(iter(d.values()))
 print('\\n'.join(f['path'] for f in entry['files']))
 ")"
-  for required in AGENTS.md permissions/permission-gate.json package.json \
-      extensions/permission-gate.ts \
+  for required in AGENTS.md permissions/pi-permission-system.json package.json \
+      node_modules/@gotgenes/pi-permission-system/src/index.ts \
       node_modules/@ff-labs/pi-fff/src/index.ts; do
     grep -qx "${required}" <<<"${tarball_files}" || die "npm tarball is missing ${required}; extensions read it at runtime (see files and bundledDependencies in package.json)"
   done

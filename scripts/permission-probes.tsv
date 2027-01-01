@@ -1,6 +1,13 @@
 # Expected decisions of the shipped bash policy. scripts/check-permission-policy.sh
 # checks each row through the gate's published checkPermission on every PR (CI).
 # decision	command
+# Expectations follow the bundled @gotgenes/pi-permission-system gate (see
+# scripts/check-permission-policy.sh). Rows where its wrapper floors or
+# executed-command tightening decide differently from the former home
+# gate are marked by their new expected state: benign `bash -c`/`eval`/
+# `env`-wrapped commands ask instead of allowing, `env -S` payloads ask
+# instead of denying (the prompt shows the payload; headless denies), and
+# xargs/find-exec/Kubectl-with-unknown-option deletions deny outright.
 deny	git add -A
 deny	git add --all
 deny	git add .
@@ -53,7 +60,7 @@ allow	git --no-pager log --oneline
 ask	git -C repo push origin main
 ask	time timeout 30 git push
 allow	FOO=1 git status
-deny	cd /tmp && rm -rf x
+ask	cd /tmp && rm -rf x
 allow	echo hi && git commit -m x
 ask	echo hi | bash
 allow	python3 somescript.py
@@ -65,7 +72,7 @@ deny	echo $MY_TOKEN
 deny	bash -c "gh auth token"
 ask	bash -c "git push origin main"
 deny	sh -c printenv
-allow	bash -c "echo hi"
+ask	bash -c "echo hi"
 allow	bash scripts/run.sh
 deny	awk 'BEGIN{system("git push")}'
 allow	awk '{print $1}' f.txt
@@ -129,7 +136,7 @@ allow	rm -rf /tmp/scratch-dir
 allow	rm /tmp/file.txt
 allow	rmdir /tmp/empty-dir
 deny	rm -rf ~/projects/real-repo
-allow	rm -rf ../repo-worktrees/wt-1
+ask	rm -rf ../repo-worktrees/wt-1
 deny	rm -rf /tmp/x ~/projects/real-repo
 deny	rm -rf ~/projects/real-repo /tmp/x
 deny	rm -rf $HOME/projects/real-repo
@@ -138,7 +145,7 @@ deny	rm -rf /{worktree,etc}
 deny	rm -rf /tmp/{x,../y}
 deny	env gh auth token
 deny	env printenv
-allow	env rm -rf /tmp/x
+ask	env rm -rf /tmp/x
 deny	env rm -rf ~/projects/real-repo
 deny	env sudo ls
 ask	FOO="a b" git push origin main
@@ -148,7 +155,7 @@ ask	nohup git push origin main
 ask	git -c alias.p="!gh auth token" p
 ask	eval 'git push origin main'
 deny	eval 'gh auth token'
-allow	eval 'echo hi'
+ask	eval 'echo hi'
 ask	xargs rm -rf < filelist
 deny	kubectl -n prod delete pod api
 deny	helm -n prod uninstall release
@@ -170,19 +177,19 @@ ask	env -u FOO git push
 deny	timeout --foreground 1 gh auth token
 allow	timeout --preserve-status 1 rm -rf /tmp/x
 ask	timeout --verbose 1 git push origin main
-deny	env -S "gh auth token"
-deny	env --split-string "gh auth token"
-deny	env -C /tmp gh auth token
+ask	env -S "gh auth token"
+ask	env --split-string "gh auth token"
+ask	env -C /tmp gh auth token
 ask	nice -n5 git push origin main
 deny	kubectl --cache-dir /tmp delete pod api
 deny	helm --burst-limit 10 uninstall release
 deny	aws --ca-bundle /tmp/ca s3 rb s3://bucket
-ask	kubectl --unknownflag value delete pod api
-deny	env -S "-i" gh auth token
-allow	env -S "-i" rm -rf /tmp/x
-deny	env --split-string "-C /tmp" gh auth token
-deny	env -S "-u FOO" gh auth token
-deny	env -S "" gh auth token
+deny	kubectl --unknownflag value delete pod api
+ask	env -S "-i" gh auth token
+ask	env -S "-i" rm -rf /tmp/x
+ask	env --split-string "-C /tmp" gh auth token
+ask	env -S "-u FOO" gh auth token
+ask	env -S "" gh auth token
 deny	/usr/bin/env gh auth token
 ask	/usr/bin/env git push origin main
 deny	/usr/bin/timeout 5 gh auth token
@@ -190,12 +197,12 @@ deny	/usr/bin/nice -n5 gh auth token
 ask	env find . -exec rm {} +
 deny	aws s3 --region us-east-1 rm s3://bucket/key
 deny	aws s3 --profile prod rb s3://bucket
-ask	env kubectl --unknownflag value delete pod api
+deny	env kubectl --unknownflag value delete pod api
 ask	setsid rm -rf /tmp/x
 ask	flock /tmp/lock rm -rf /tmp/x
 ask	watch -n1 ls
 deny	aws s3 rm s3://bucket/file
-deny	env -S '' gh auth token
-deny	env -S "-i" gh auth token; )
-allow	/usr/bin/env rm -rf /tmp/x; for
+ask	env -S '' gh auth token
+ask	env -S "-i" gh auth token; )
+ask	/usr/bin/env rm -rf /tmp/x; for
 ask	nice -n5 git push origin main; done

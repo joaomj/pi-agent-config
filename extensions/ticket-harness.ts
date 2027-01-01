@@ -43,6 +43,11 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+  getPermissionsService,
+  PERMISSIONS_READY_CHANNEL,
+  type PromptPermissionDetails,
+} from "@gotgenes/pi-permission-system";
 
 const CONTRACT_FILE = "ticket-contract.md";
 const SECTION = "ticket_contract";
@@ -96,8 +101,7 @@ export default function (pi: ExtensionAPI) {
   let failures = new Map<string, { output: string; count: number }>();
   let sessionCwd = "";
   let disposeLink: (() => void) | undefined;
-  // The permission gate shows the link only the units still asking, with
-  // each unit normalized and any preceding `cd` flagged.
+  // The permission system shows the link only the units still asking.
   // The contract section this run's prompt started with.
   let promptSection: string | undefined;
 
@@ -115,7 +119,16 @@ export default function (pi: ExtensionAPI) {
     if (contract) recordedAt = Date.now();
     sessionCwd = ctx.cwd;
     if (budget.error) ctx.ui.notify(budget.error, "warning");
-    await registerLink(ctx);
+  });
+  // The permission system's authorizer chain consults this link only when
+  // the policy names it (`authorizerChain`), ahead of the prompt. Register
+  // from its ready event; a repeat emission is a no-op.
+  pi.events.on(PERMISSIONS_READY_CHANNEL, (data) => {
+    if (disposeLink) return;
+    const sessionId = (data as { sessionId?: unknown } | undefined)?.sessionId;
+    if (typeof sessionId !== "string") return;
+    const service = getPermissionsService(sessionId);
+    if (service) disposeLink = service.registerAuthorizer(LINK, authorize);
   });
   pi.on("session_tree", async (_event, ctx) => {
     contract = (await loadFromFile(ctx)) ?? undefined;
@@ -126,35 +139,55 @@ export default function (pi: ExtensionAPI) {
     disposeLink = undefined;
   });
 
-  // The gate replaces a same-named link on re-registration, so a new
-  // session simply registers again.
-  function gateService(): { checkPermission: (surface: string, value: string) => { state: string }; registerAuthorizer: (name: string, fn: (d: any) => any) => () => void } | undefined {
-    return (globalThis as Record<symbol, any>)[Symbol.for("@joaomj/pi-agent-config:permission-gate")];
+  function permissionsService(ctx: ExtensionContext) {
+    const sessionId = ctx.sessionManager?.getSessionId?.();
+    return sessionId ? getPermissionsService(sessionId) : undefined;
   }
 
-  async function registerLink(_ctx: ExtensionContext) {
-    const service = gateService();
-    if (!service) return;
-    disposeLink?.();
-    disposeLink = service.registerAuthorizer(LINK, async (details: any) => {
-      const current = active();
-      if (!current || details.forwarding || details.toolName !== "bash" || !sameDirectory(sessionCwd, current.worktree)) {
-        return { kind: "defer" };
-      }
-      // A `cd` before this unit moves where its relative paths land, so the
-      // link's worktree check cannot judge it.
-      if (details.hasPrecedingCd) return { kind: "defer" };
-      return isRoutine(details.command, current.worktree) ? { kind: "allow" } : { kind: "defer" };
-    });
+  async function authorize(details: PromptPermissionDetails) {
+    const current = active();
+    if (!current || details.toolName !== "bash" || !sameDirectory(sessionCwd, current.worktree)) {
+      return { kind: "defer" as const };
+    }
+    const whole = details.command ?? "";
+    // A `cd` anywhere in the chain moves where its relative paths land, so
+    // the link's worktree check cannot judge the units after it.
+    if (/(^|[;&|\n]\s*)cd(\s|$)/.test(whole)) return { kind: "defer" as const };
+    const asking = details.accessIntent?.askingUnits;
+    // Judge every spelling of a unit, not only its typed text: a preceding
+    // `cd` shows up in the resolved spellings (`cd /elsewhere && rm scratch`
+    // carries an absolute spelling outside the worktree), while the typed
+    // text alone looks routine.
+    const units = asking
+      ? asking.map((unit) => ({ command: unit.command, spellings: unit.spellings ?? [] }))
+      : whole
+        ? [{ command: whole, spellings: [] }]
+        : [];
+    if (units.length === 0) return { kind: "defer" as const };
+    const routineUnits = units.filter((unit) =>
+      [unit.command, ...unit.spellings].every((text) => isRoutine(text, current.worktree)),
+    );
+    const routine = routineUnits.map((unit) => unit.command);
+    if (routine.length === 0) return { kind: "defer" as const };
+    return routine.length === units.length
+      ? { kind: "allow" as const }
+      : { kind: "allow_units" as const, units: routine };
   }
 
   /** True when the policy, or the link for this session, runs `command` in the worktree without a prompt. */
-  async function allowedWithoutPrompt(_ctx: ExtensionContext, command: string, worktree: string): Promise<boolean> {
+  async function allowedWithoutPrompt(ctx: ExtensionContext, command: string, worktree: string): Promise<boolean> {
     try {
-      const check = gateService()?.checkPermission("bash", command);
+      const check = permissionsService(ctx)?.checkPermission("bash", command);
       if (check?.state === "allow") return true;
+      // The shipped policy denies every `rm`/`rmdir` outright, but the link
+      // is the authority for removals inside the worktree (the former
+      // gate's rm verdict made those ask-level here). A deny from any
+      // other rule still wins.
+      const askLike =
+        check?.state === "ask" ||
+        (check?.state === "deny" && (check.matchedPattern === "rm *" || check.matchedPattern === "rmdir *"));
       return (
-        check?.state === "ask" &&
+        askLike &&
         disposeLink !== undefined &&
         sameDirectory(sessionCwd, worktree) &&
         isRoutine(command, worktree)

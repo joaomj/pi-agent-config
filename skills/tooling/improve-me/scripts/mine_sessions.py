@@ -178,12 +178,11 @@ def mine(path, acc, openings):
                 acc["errors"][f"{tool}: {signature(out)}"].append({**ref, "text": clip(out, 300)})
 
 
-def permission_prompts(pi_home, cutoff):
-    """Group permission prompts by the rule that asked, with the user's answers."""
-    # The former add-on's log and the permission gate's own log, same shape.
+def permission_log_rows(pi_home, cutoff):
+    """Yield review-log rows in the window: the bundled gate's log, plus the
+    former home gate's for accounts migrated mid-window, same shape."""
     logs = [pi_home / "extensions/pi-permission-system/logs/pi-permission-system-permission-review.jsonl",
             pi_home / "extensions/permission-gate/logs/pi-permission-gate-review.jsonl"]
-    waiting, answers = {}, {}
     for log in [p for p in logs if p.is_file()]:
         with log.open(encoding="utf-8", errors="replace") as fh:
             for line_no, line in enumerate(fh, 1):
@@ -195,11 +194,18 @@ def permission_prompts(pi_home, cutoff):
                 stamp = row.get("timestamp") or ""
                 if not stamp or datetime.fromisoformat(stamp.replace("Z", "+00:00")) < cutoff:
                     continue
-                event, rid = row.get("event"), row.get("requestId")
-                if event == "permission_request.waiting":
-                    waiting[rid] = row
-                elif event in ("permission_request.approved", "permission_request.denied"):
-                    answers[rid] = row
+                yield row
+
+
+def permission_prompts(pi_home, cutoff):
+    """Group permission prompts by the rule that asked, with the user's answers."""
+    waiting, answers = {}, {}
+    for row in permission_log_rows(pi_home, cutoff):
+        event, rid = row.get("event"), row.get("requestId")
+        if event == "permission_request.waiting":
+            waiting[rid] = row
+        elif event in ("permission_request.approved", "permission_request.denied"):
+            answers[rid] = row
     groups = defaultdict(lambda: {"prompts": 0, "approved": 0, "denied": 0, "unanswered": 0,
                                   "examples": [], "denial_reasons": []})
     for rid, ask in waiting.items():
@@ -221,6 +227,27 @@ def permission_prompts(pi_home, cutoff):
             g["examples"].append(clip(value, 160))
     rows = [{"key": rule, **g} for rule, g in groups.items()]
     return sorted(rows, key=lambda r: -r["prompts"])
+
+
+def permission_decisions(pi_home, cutoff):
+    """Count non-prompt decisions (policy blocks, session approvals,
+    infrastructure auto-allows) by the rule that decided, so repeated
+    denials surface as rules to relax or teach instead of silent friction."""
+    counted = ("permission_request.blocked", "permission_request.session_approved",
+               "permission_request.infrastructure_auto_allowed")
+    groups = defaultdict(lambda: {"count": 0, "examples": []})
+    for row in permission_log_rows(pi_home, cutoff):
+        event = row.get("event")
+        if event not in counted:
+            continue
+        rule = row.get("matchedPattern") or f"<{row.get('surface') or row.get('toolName')}>"
+        g = groups[(event, rule)]
+        g["count"] += 1
+        value = row.get("command") or row.get("path") or row.get("target") or row.get("toolName") or ""
+        if value and len(g["examples"]) < MAX_EXAMPLES:
+            g["examples"].append(clip(value, 160))
+    rows = [{"event": event, "key": rule, **g} for (event, rule), g in groups.items()]
+    return sorted(rows, key=lambda r: -r["count"])
 
 
 def recurring(groups, min_sessions):
@@ -276,6 +303,7 @@ def main():
         "commands": recurring(acc["commands"], max(args.min_sessions, 3)),
         "phrases": recurring(acc["phrases"], args.min_sessions),
         "prompts": permission_prompts(args.pi_home.expanduser(), cutoff),
+        "decisions": permission_decisions(args.pi_home.expanduser(), cutoff),
     }
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "signals.json").write_text(json.dumps(signals, indent=2, ensure_ascii=False))
@@ -286,6 +314,8 @@ def main():
         lines.append(f"- {name.capitalize()} (recurring): {len(signals[name])}")
         for row in signals[name][:8]:
             lines.append(f"  - {row['sessions']} sessions, {row['hits']} hits: {row['key']}")
+    blocked = sum(r["count"] for r in signals["decisions"] if r["event"] == "permission_request.blocked")
+    lines.append(f"- Permission blocks: {blocked}")
     total = sum(r["prompts"] for r in signals["prompts"])
     approved = sum(r["approved"] for r in signals["prompts"])
     lines.append(f"- Permission prompts: {total}, {approved} approved")

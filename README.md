@@ -48,8 +48,9 @@ My rules, prompt templates, skills, and extensions for the
   contract from the file the ticket skill writes in the worktree's Git
   directory and keeps a build working until its done check passes, within a
   25-minute budget, and stops repeated failures. See [The pstack workflow](docs/pstack.md).
-- **Permission checks.** The package's own gate
-  ([`permission-gate`](extensions/permission-gate.ts)) allows by default, so
+- **Permission checks.** The bundled
+  [`@gotgenes/pi-permission-system`](https://www.npmjs.com/package/@gotgenes/pi-permission-system)
+  gate allows by default, so
   most tool calls never prompt, MCP calls from `codemode` included. It denies
   destructive actions and credential reads, and asks before pushes, merges,
   installs, PR and issue writes, and Atlassian and Slack writes; local
@@ -98,8 +99,8 @@ My rules, prompt templates, skills, and extensions for the
   describes. A swarm runs only when you type `/swarm`.
 
 The package does not change your providers, models, or MCP servers. It does
-write your permission policy: the [shipped rules](permissions/permission-gate.json)
-plus your own, which it keeps in `local.json`. See
+write your permission policy: the [shipped rules](permissions/pi-permission-system.json)
+plus your own, which it keeps in `config.local.json`. See
 [Permission checks](docs/extensions.md#permission-checks).
 
 ## Install

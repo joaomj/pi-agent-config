@@ -111,7 +111,7 @@ above cannot express it.
 2. **Guard hook**: a Pi extension `tool_call` handler that blocks or rewrites
    the call. Parse the command, never match on raw text, and fail closed with
    a reason that says what to do instead.
-3. **Permission rule** in the permission gate. The agent cannot read or edit
+3. **Permission rule** in the bundled pi-permission-system policy (`config.local.json`). The agent cannot read or edit
    that policy file. Give the user the exact rule and reason text to add.
 4. **Project check**: a linter rule, type, test, pre-commit hook, or CI step
    in the affected repository, so it fails for every contributor and agent.
