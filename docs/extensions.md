@@ -236,6 +236,12 @@ limits of 250,000 context tokens and 20,000 output tokens. On the $10 Go
 plan, Muse buys the most worker tasks per token spent: DeepSeek V4.1 Flash
 low scores about the same but burns roughly twice the output tokens, and
 Kimi K3.2 Flash high spends a $15 allowance where Muse has $60.
+A start that changes either file says so in the session. To keep your own
+deliberate `/model` choice instead, set `PI_AGENT_CONFIG_MODEL_POLICY=off`:
+the startup rewrite is skipped (launches are still stamped and blocked
+against the session model). An unreadable settings or models file no longer
+drops the extension: it reports the file once and blocks subagent launches
+until fixed.
 It also fills `subagents.defaultModel`, `subagents.synthesizerModel`, and
 `subagents.agentOverrides` in `settings.json`, so every session and every
 lean-sub agent gets the same defaults without a project override.
@@ -272,7 +278,9 @@ The `swarm` skill also bootstraps two custom agents (`swarm-worker` and
 `swarm-synthesizer`) in the agent dir on first use. Their `tools` lists
 name the `fffind` extension tool, which is what makes lean-sub load
 extensions — including this package's permission gate — inside child
-sessions; its built-in agents run without extensions. A swarm launch
+sessions; its built-in agents run without extensions, so the trust guard
+blocks built-in `worker`/`reviewer`/`oracle` launches (a custom agent of
+the same name carrying an extension tool passes). A swarm launch
 is refused when a project `.pi/agents/swarm-*.md` would shadow the
 user-level agent, or when the project is untrusted and carries
 `.pi/extensions/` (lean-sub children do not inherit the parent's trust

@@ -22,8 +22,8 @@ settings. It includes the model the policy uses:
 - Muse Ember 1.1 (`opencode-go`): main/parent and synthesizer, xhigh;
   every subagent/worker, medium.
 - Any other models you keep in the cycle set, for example Kimi K3.2 Flash
-  (`opencode-go`) held back as a deliberate escalation pick at the
-  subagent approval gate.
+  (`opencode-go`) held back as a deliberate escalation pick, launched
+  explicitly at a higher grade when a decisive verdict needs it.
 
 ## Swarm roles
 
@@ -44,9 +44,10 @@ Muse at medium therefore buys the most worker tasks per token spent, xhigh
 (36) is one point below Muse max (37) for about 11% less burn, and Kimi max
 (44) is kept only as a rare escalation for a decisive verdict. Go offers
 Kimi only at low, high, and max — there is no xhigh between high and max on
-the subscription. The subagent model gate shows the models for every
-agent/task and asks for YES before each launch; a no lets the user choose
-other models.
+the subscription. Launches are never put to the user: `model-policy` stamps each launch with
+its resolved model silently, and hard-blocks any non-synthesizer launch
+that resolves to the session's own model and thinking level, with a
+relaunch instruction naming a different model or thinking level.
 
 ## Shared limits
 

@@ -214,10 +214,10 @@ EOF
 # (LocalPermissionsService.checkPermission, backed by the real resolver,
 # session rules and per-agent frontmatter loading). One ask, one deny, one
 # session grant, and per-agent denies from the actual swarm-worker template
-# in prompts/swarm.md. Forwarding to a parent session is upstream's tested
+# in skills/swarm/SKILL.md. Forwarding to a parent session is upstream's tested
 # surface and is not exercised here.
 mkdir -p "${work}/gate/agents"
-awk '/swarm-worker\.md`:/{f=1; next} f && /^```$/{c++; if (c==2) exit; next} f && c==1 {print}' "${repo_root}/prompts/swarm.md" > "${work}/gate/agents/swarm-worker.md"
+awk '/swarm-worker\.md`:/{f=1; next} f && /^```$/{c++; if (c==2) exit; next} f && c==1 {print}' "${repo_root}/skills/swarm/SKILL.md" > "${work}/gate/agents/swarm-worker.md"
 grep -q '"git push\*": deny' "${work}/gate/agents/swarm-worker.md" || fail "could not extract the swarm-worker template for the service smoke"
 cat > "${work}/gate-service-probe.ts" <<EOF
 const base = "${repo_root}/node_modules/@gotgenes/pi-permission-system/src";

@@ -48,9 +48,13 @@ conventions > this file > skills.
    without separate worktrees, or when the whole task is one quick
    lookup. Parallel editing slices each get their own worktree; read-only
    slices share the cwd freely. The main session owns decomposition, synthesis, and
-   verification; workers own the parallel slices. The `/swarm` prompt
-   remains the ceremony for hard open-ended problems; ordinary
-   parallelizable work does not need it.
+   verification; workers own the parallel slices. Parallel launches must use
+   agents that load the permission gate — a custom agent whose `tools` list
+   names an extension tool such as `fffind` (the swarm skill bootstraps
+   `swarm-worker`): the built-in `worker`/`reviewer`/`oracle` agents run
+   without extensions in children, hence with no gate, and the trust guard
+   blocks them. The `swarm` skill remains the ceremony for hard open-ended
+   problems; ordinary parallelizable work does not need it.
 
 ## Judgment rules
 

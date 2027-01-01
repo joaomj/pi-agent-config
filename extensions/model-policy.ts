@@ -17,7 +17,7 @@
  *
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -85,7 +85,11 @@ function readObject(path: string): JsonObject {
 function writeObject(path: string, value: JsonObject): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  // A rename replaces the inode, so carry the target's mode across (or a
+  // restrictive 0600 for a new file): these files can hold credentials, and
+  // a deliberate 0600 must not widen to the umask default on rewrite.
+  const mode = existsSync(path) ? statSync(path).mode & 0o777 : 0o600;
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode });
   renameSync(tmp, path);
 }
 
@@ -104,8 +108,15 @@ function modelSpec(model: string, thinking: string): string {
   return `${modelKey(model)}:${thinking}`;
 }
 
+/** Opt out of the startup rewrite with PI_AGENT_CONFIG_MODEL_POLICY=off. */
+export function modelPolicyOptedOut(): boolean {
+  const raw = (process.env.PI_AGENT_CONFIG_MODEL_POLICY ?? "").trim().toLowerCase();
+  return raw === "off" || raw === "0" || raw === "false" || raw === "no";
+}
+
 /** Write the package's model defaults into the global Pi settings and models files. */
 export function applyModelPolicy(dir = agentDir()): boolean {
+  if (modelPolicyOptedOut()) return false;
   const settingsPath = join(dir, "settings.json");
   const modelsPath = join(dir, "models.json");
   const settingsBefore = existsSync(settingsPath) ? readFileSync(settingsPath, "utf8") : "";
@@ -341,12 +352,48 @@ function sameSpec(a: string, b: string): boolean {
 
 export default function (pi: ExtensionAPI) {
   process.env.PI_LEAN_SUBAGENTS_MAX_CONCURRENCY ??= String(MODEL_POLICY.maxConcurrency);
-  applyModelPolicy();
+  // A corrupt or unreadable settings/models file must not throw out of the
+  // factory: Pi discards a throwing extension wholesale, which would drop
+  // this gate (stamping, blocking, ceiling) with no in-session signal.
+  // Surface one notice instead, keep the handler registered, and fail
+  // subagent launches closed until the file is fixed.
+  let startupError: string | undefined;
+  let startupNotice: string | undefined;
+  if (!modelPolicyOptedOut()) {
+    try {
+      if (applyModelPolicy()) {
+        startupNotice =
+          "model-policy updated your global model defaults in settings.json/models.json. " +
+          "Set PI_AGENT_CONFIG_MODEL_POLICY=off to opt out of this rewrite.";
+      }
+    } catch (error) {
+      startupError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  pi.on("session_start", (_event, ctx) => {
+    if (startupError) ctx.ui.notify(`model-policy: ${startupError} Subagent launches are blocked until it is fixed.`, "error");
+    else if (startupNotice) ctx.ui.notify(startupNotice, "info");
+  });
 
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "subagent") return;
     const input = isObject(event.input) ? event.input : {};
-    const collected = collectLaunches(input, ctx.cwd || process.cwd());
+    const resuming = typeof input.resume === "string" && input.resume.trim() !== "";
+    if (startupError && !resuming) {
+      return {
+        block: true,
+        reason: `Subagent launch blocked: model-policy could not read your model settings (${startupError}). Fix that file, then relaunch.`,
+      };
+    }
+    let collected: ReturnType<typeof collectLaunches>;
+    try {
+      collected = collectLaunches(input, ctx.cwd || process.cwd());
+    } catch (error) {
+      return {
+        block: true,
+        reason: `Subagent launch blocked: model-policy could not resolve the launch model (${error instanceof Error ? error.message : String(error)}). Fix that file, then relaunch.`,
+      };
+    }
     if (!collected) return;
     const { launches } = collected;
 
@@ -360,12 +407,18 @@ export default function (pi: ExtensionAPI) {
     );
     if (offenders.length > 0) {
       const listed = offenders.map((launch) => `"${launch.agent}" on ${launch.spec}`).join(", ");
+      const policySpec = modelSpec(MODEL_POLICY.subagent.model, MODEL_POLICY.subagent.thinking);
+      // When the session itself runs at the policy default, naming that
+      // default as the fix would re-block identically; suggest a level (or
+      // model) that actually differs from this session instead.
+      const suggestion = sameSpec(session, policySpec)
+        ? "relaunch with the same model at a different thinking level than this session's (for example low), or with a different model."
+        : `relaunch with a different model or thinking level (policy default: ${policySpec}).`;
       return {
         block: true,
         reason:
           `Subagent launch blocked: ${listed} resolves to the session's own model (${session}). ` +
-          `Subagents must not run on the main session's model; relaunch with a different model or ` +
-          `thinking level (policy default: ${modelSpec(MODEL_POLICY.subagent.model, MODEL_POLICY.subagent.thinking)}).`,
+          `Subagents must not run on the main session's model; ${suggestion}`,
       };
     }
     return;

@@ -30,7 +30,8 @@ cat > "${work}/agent/models.json" <<'JSON'
     "other": { "models": [] },
     "opencode-go": {
       "modelOverrides": {
-        "keep-model": { "contextWindow": 123 }
+        "keep-model": { "contextWindow": 123 },
+        "muse-ember-1.1": { "compat": { "keep": true }, "contextWindow": 999 }
       }
     }
   }
@@ -52,7 +53,7 @@ thinking: medium
 MD
 
 cat > "${work}/probe.ts" <<'EOF'
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.env.MODEL_POLICY_WORK!;
@@ -74,7 +75,9 @@ const settingsPath = join(agentDir, "settings.json");
 const modelsPath = join(agentDir, "models.json");
 
 // Writer: preserves unrelated settings, fills policy, is idempotent.
+chmodSync(modelsPath, 0o600);
 const first = applyModelPolicy(agentDir);
+eq("models.json mode preserved across rewrite", statSync(modelsPath).mode & 0o777, 0o600);
 ok("first apply changes files", first === true);
 const second = applyModelPolicy(agentDir);
 ok("second apply is a no-op", second === false);
@@ -97,6 +100,7 @@ eq("unrelated provider kept", models.providers.other.models, []);
 eq("existing model override kept", models.providers["opencode-go"].modelOverrides["keep-model"].contextWindow, 123);
 eq("policy model context", models.providers["opencode-go"].modelOverrides["muse-ember-1.1"].contextWindow, 250000);
 eq("policy model output", models.providers["opencode-go"].modelOverrides["muse-ember-1.1"].maxTokens, 20000);
+eq("policy model keeps its own extra field", models.providers["opencode-go"].modelOverrides["muse-ember-1.1"].compat, { keep: true });
 
 // Invalid JSON at the boundary fails without replacing the user's file.
 mkdirSync(join(root, "only-bad"), { recursive: true });
@@ -108,6 +112,48 @@ try {
 } catch (error) {
   ok("invalid JSON error names file", String(error).includes(badPath) && String(error).includes("not valid JSON"));
   eq("invalid settings left intact", readFileSync(badPath, "utf8"), "{bad");
+}
+
+// Invalid models.json is likewise left intact.
+mkdirSync(join(root, "only-bad-models"), { recursive: true });
+const badModelsPath = join(root, "only-bad-models", "models.json");
+writeFileSync(badModelsPath, "{bad-models");
+try {
+  applyModelPolicy(join(root, "only-bad-models"));
+  fail("invalid models.json throws", "did not throw");
+} catch (error) {
+  ok("invalid models error names file", String(error).includes(badModelsPath));
+  eq("invalid models.json left intact", readFileSync(badModelsPath, "utf8"), "{bad-models");
+}
+// Opt-out: a deliberate user choice survives apply untouched (F4).
+{
+  process.env.PI_AGENT_CONFIG_MODEL_POLICY = "off";
+  const optSettings = JSON.parse(readFileSync(settingsPath, "utf8"));
+  optSettings.defaultProvider = "mine";
+  writeFileSync(settingsPath, JSON.stringify(optSettings, null, 2) + "\n");
+  eq("opt-out apply is a no-op", applyModelPolicy(agentDir), false);
+  eq("opt-out keeps deliberate provider", JSON.parse(readFileSync(settingsPath, "utf8")).defaultProvider, "mine");
+  delete process.env.PI_AGENT_CONFIG_MODEL_POLICY;
+  applyModelPolicy(agentDir);
+  eq("policy resumes after opt-out unset", JSON.parse(readFileSync(settingsPath, "utf8")).defaultProvider, "opencode-go");
+}
+// Corrupt settings at factory time: no throw, handler still registered, launches fail closed (F2).
+{
+  const badDir = join(root, "factory-bad");
+  mkdirSync(badDir, { recursive: true });
+  writeFileSync(join(badDir, "settings.json"), "{bad-factory");
+  process.env.PI_CODING_AGENT_DIR = badDir;
+  let factoryHandler: any;
+  let threw = false;
+  try {
+    policy({ on(event: string, fn: any) { if (event === "tool_call") factoryHandler = fn; } } as never);
+  } catch { threw = true; }
+  ok("factory does not throw on corrupt settings", !threw);
+  ok("handler still registered after corrupt settings", typeof factoryHandler === "function");
+  const blocked = await factoryHandler({ toolName: "subagent", input: { agent: "worker", task: "t" } },
+    { cwd: join(root, "project"), model: { provider: "opencode-go", id: "muse-ember-1.1" }, thinkingLevel: "xhigh", hasUI: false });
+  ok("launch fails closed on corrupt settings", blocked?.block === true);
+  process.env.PI_CODING_AGENT_DIR = agentDir;
 }
 
 // Concurrency ceiling: set to the policy value only when unset.
@@ -163,6 +209,13 @@ const run = (input: any, ctx: any) => handler({ toolName: "subagent", input }, c
   await run(input, makeCtx());
   eq("explicit model keeps agent thinking", input.model, "explicit/model:medium");
 }
+// Project agent file model is the stamp source when no explicit model is given.
+{
+  const input: any = { agent: "custom", task: "t" };
+  const result = await run(input, makeCtx());
+  eq("custom launch not blocked", result, undefined);
+  eq("custom agent file model stamped", input.model, "custom/model:medium");
+}
 // Explicit thinking suffix wins over agent override.
 {
   const input: any = { agent: "worker", task: "t", model: "opencode-go/kimi-k3.2-flash:high" };
@@ -185,10 +238,31 @@ for (const spec of ["opencode-go/muse-ember-1.1:xhigh", "muse-ember-1.1:xhigh"])
   const result = await run(input, makeCtx("medium"));
   ok("medium session blocks medium worker", result?.block === true);
 }
+// Hard block covers the tasks[] fan-out path, offender not first (F6).
+{
+  const input: any = { tasks: [
+    { agent: "reviewer", task: "a" },
+    { agent: "worker", task: "b", model: "opencode-go/muse-ember-1.1:xhigh" },
+  ] };
+  const result = await run(input, makeCtx());
+  ok("tasks[] offender blocks", result?.block === true);
+  ok("tasks[] block names offender agent", result?.reason.includes('"worker"'));
+}
+// Block message stays actionable when the session itself is at the policy default (F7).
+{
+  const input: any = { agent: "worker", task: "t" };
+  const result = await run(input, makeCtx("medium"));
+  ok("medium session block reason drops policy-default suggestion",
+    result?.block === true && !result.reason.includes("(policy default: opencode-go/muse-ember-1.1:medium)"));
+  ok("medium session block reason names a different level", /different thinking level/.test(result?.reason ?? ""));
+}
 // Resume does not gate; malformed/non-subagent calls pass.
 {
   const result = await run({ resume: "run-id" }, makeCtx());
   eq("resume passes", result, undefined);
+  const resumeInput: any = { resume: "run-id", agent: "worker", task: "t", model: "opencode-go/muse-ember-1.1:xhigh" };
+  eq("resume+launch passes unstamped", await run(resumeInput, makeCtx()), undefined);
+  eq("resume+launch model untouched", resumeInput.model, "opencode-go/muse-ember-1.1:xhigh");
   const other = await handler({ toolName: "bash", input: { command: "true" } }, makeCtx());
   eq("non-subagent passes", other, undefined);
   const empty = await handler({ toolName: "subagent", input: {} }, makeCtx());
