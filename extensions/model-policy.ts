@@ -1,6 +1,10 @@
 /**
- * Keeps the package's model policy in Pi's global settings and asks the user
- * to approve the models of every subagent launch.
+ * Keeps the package's model policy in Pi's global settings. Launches are
+ * never put to the user: the gate stamps each subagent launch with its
+ * resolved policy model and hard-blocks any (except the synthesizer,
+ * deliberately staffed at main grade) that resolves to the session's own
+ * model and thinking level, so parallel work never silently inherits the
+ * expensive main model.
  *
  * The policy is written to `~/.pi/agent/settings.json` and `models.json` at
  * startup so every session and every subagent inherits it without a project
@@ -11,10 +15,6 @@
  * the most worker tasks per token spent; the policy model carries explicit
  * 250k context and 20k output limits.
  *
- * Before a `subagent` launch executes, the gate lists the resolved model and
- * thinking for every agent/task and asks for a yes. A no asks which model
- * each agent should use instead. A launch without a UI is blocked, never
- * allowed to inherit the session model silently.
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -181,12 +181,6 @@ function parseModelSpec(spec: string): { model: string; thinking?: string } {
   return { model: raw, thinking };
 }
 
-function withThinking(model: string, thinking: string | undefined): string {
-  const parsed = parseModelSpec(model);
-  const level = parsed.thinking ?? thinking;
-  return level ? `${parsed.model}:${level}` : parsed.model;
-}
-
 function parseFrontmatter(content: string): Record<string, string> {
   const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   const fields: Record<string, string> = {};
@@ -326,48 +320,19 @@ function collectLaunches(input: JsonObject, cwd: string): { kind: "tasks" | "sin
   return undefined;
 }
 
-function candidateModels(ctx: ExtensionContext): string[] {
-  const models: string[] = [];
-  const add = (provider: unknown, id: unknown) => {
-    if (typeof provider === "string" && provider && typeof id === "string" && id) models.push(`${provider}/${id}`);
-  };
-  for (const entry of ctx.scopedModels ?? []) add(entry.model?.provider, entry.model?.id);
-  if (models.length === 0) {
-    let available: readonly { provider?: unknown; id?: unknown }[] = [];
-    try {
-      available = ctx.modelRegistry.getAvailable() as unknown as readonly { provider?: unknown; id?: unknown }[];
-    } catch {
-      available = [];
-    }
-    for (const model of available) add(model.provider, model.id);
-  }
-  add(MODEL_POLICY.provider, MODEL_POLICY.main.model);
-  add(MODEL_POLICY.provider, MODEL_POLICY.subagent.model);
-  return [...new Set(models)];
+/** The session's own model spec, e.g. `opencode-go/muse-ember-1.1:xhigh`. */
+function sessionSpec(ctx: ExtensionContext): string {
+  const model = ctx.model;
+  if (model?.provider && model?.id) return `${model.provider}/${model.id}:${ctx.thinkingLevel ?? MODEL_POLICY.main.thinking}`;
+  return modelSpec(MODEL_POLICY.main.model, MODEL_POLICY.main.thinking);
 }
 
-async function askAlternativeModel(
-  ctx: ExtensionContext,
-  agent: string,
-  launches: Launch[],
-): Promise<string | undefined> {
-  const proposed = launches.map((launch) => launch.model);
-  const options = [...new Set([...proposed, ...candidateModels(ctx)])];
-  const other = "Other (type provider/model)";
-  const choice = await ctx.ui.select(`Rejected. Which model should subagent "${agent}" use?`, [...options, other]);
-  if (!choice) return undefined;
-  const picked = choice === other ? await ctx.ui.input(`Model for subagent "${agent}" (provider/model[:thinking]):`) : choice;
-  if (!picked || !picked.trim()) return undefined;
-  const roleThinking = isSynthesizer(agent) ? MODEL_POLICY.synthesizer.thinking : MODEL_POLICY.subagent.thinking;
-  return withThinking(picked.trim(), roleThinking);
-}
-
-function approvalLines(launches: Launch[]): string {
-  return launches.map((launch) => {
-    const label = launch.label ? ` (${launch.label})` : "";
-    const thinking = launch.thinking ? ` at ${launch.thinking}` : "";
-    return `- ${launch.agent}${label}: ${launch.model}${thinking}`;
-  }).join("\n");
+/** True when both specs name the same model at the same thinking level. */
+function sameSpec(a: string, b: string): boolean {
+  const pa = parseModelSpec(a);
+  const pb = parseModelSpec(b);
+  const bare = (model: string) => model.slice(model.lastIndexOf("/") + 1);
+  return bare(pa.model) === bare(pb.model) && (pa.thinking ?? "") === (pb.thinking ?? "");
 }
 
 export default function (pi: ExtensionAPI) {
@@ -380,38 +345,24 @@ export default function (pi: ExtensionAPI) {
     if (!collected) return;
     const { launches } = collected;
 
-    if (!ctx.hasUI) {
+    // Stamp every launch with its resolved spec so it can never inherit
+    // the session model by omission.
+    for (const launch of launches) launch.task.model = launch.spec;
+
+    const session = sessionSpec(ctx);
+    const offenders = launches.filter(
+      (launch) => !isSynthesizer(launch.agent) && sameSpec(launch.spec, session),
+    );
+    if (offenders.length > 0) {
+      const listed = offenders.map((launch) => `"${launch.agent}" on ${launch.spec}`).join(", ");
       return {
         block: true,
-        reason: `Subagent model approval needs a UI; blocked instead of inheriting the session model. Proposed models:\n${approvalLines(launches)}`,
+        reason:
+          `Subagent launch blocked: ${listed} resolves to the session's own model (${session}). ` +
+          `Subagents must not run on the main session's model; relaunch with a different model or ` +
+          `thinking level (policy default: ${modelSpec(MODEL_POLICY.subagent.model, MODEL_POLICY.subagent.thinking)}).`,
       };
     }
-
-    const approved = await ctx.ui.confirm(
-      "Approve subagent models?",
-      `These subagents will run with:\n${approvalLines(launches)}`,
-    );
-
-    if (approved) {
-      for (const launch of launches) launch.task.model = launch.spec;
-      return;
-    }
-
-    const byAgent = new Map<string, Launch[]>();
-    for (const launch of launches) {
-      const key = launch.agent;
-      const list = byAgent.get(key) ?? [];
-      list.push(launch);
-      byAgent.set(key, list);
-    }
-    const chosen = new Map<string, string>();
-    for (const [agent, list] of byAgent) {
-      const picked = await askAlternativeModel(ctx, agent, list);
-      if (!picked) {
-        return { block: true, reason: `Subagent launch cancelled: no model chosen for "${agent}".` };
-      }
-      chosen.set(agent, picked);
-    }
-    for (const launch of launches) launch.task.model = chosen.get(launch.agent)!;
+    return;
   });
 }

@@ -240,13 +240,14 @@ It also fills `subagents.defaultModel`, `subagents.synthesizerModel`, and
 `subagents.agentOverrides` in `settings.json`, so every session and every
 lean-sub agent gets the same defaults without a project override.
 
-Before any `subagent` launch executes, the extension lists the resolved model
-and thinking for every agent or task and asks the user for YES. If the user
-declines, it asks which model each distinct agent should use instead (from
-the user's scoped models, or a typed `provider/model[:thinking]`), then sets
-that model explicitly on the launch. Without a UI, the launch is blocked
-rather than silently inheriting the session model. Resuming an existing run
-keeps its approved model and does not ask again.
+No launch is put to the user. Before a `subagent` launch executes, the
+extension stamps each task with its resolved model and thinking level, and
+hard-blocks any launch — except the synthesizer, deliberately staffed at
+main grade — that resolves to the session's own model and thinking level,
+so parallel work never silently inherits the expensive main model. The
+block names the agent and the session spec and tells the agent to relaunch
+with a different model or thinking level (the policy default is the
+subagent spec above). Resuming an existing run is not gated.
 
 ### Subagents
 
@@ -263,9 +264,9 @@ are fresh in-process sessions with no conversation history and no
 Nothing spawns until you ask; the `swarm` skill runs when you ask for
 subagents, async agents, parallel agents, helpers, or a swarm.
 
-Models come from the global [model policy](#model-policy), and the
-subagent gate asks for approval of the exact models before every launch;
-nothing inherits the session model silently.
+Models come from the global [model policy](#model-policy): every launch is
+stamped with its resolved spec, and one resolving to the session's own
+model is blocked; nothing inherits the session model silently.
 
 The `swarm` skill also bootstraps two custom agents (`swarm-worker` and
 `swarm-synthesizer`) in the agent dir on first use. Their `tools` lists

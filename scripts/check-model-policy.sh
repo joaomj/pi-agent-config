@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Check extensions/model-policy.ts: the package's global model defaults are
 # written to settings.json and models.json without dropping user data, and
-# every subagent launch is gated, displays its resolved model and thinking,
-# and accepts an approved alternative or rejects cleanly.
+# subagent launches are stamped with their resolved policy model without
+# asking anyone, hard-blocked only when they resolve to the session's own
+# model and thinking level (the synthesizer, staffed at main grade, exempt).
 #
 #   scripts/check-model-policy.sh
 set -euo pipefail
@@ -109,153 +110,82 @@ try {
   eq("invalid settings left intact", readFileSync(badPath, "utf8"), "{bad");
 }
 
-// Handler registration.
+// Handler registration. The fake session runs muse-ember at xhigh and has
+// no UI at all: launches must never need one.
 let handler: any;
 policy({ on(event: string, fn: any) { if (event === "tool_call") handler = fn; } } as never);
-const makeCtx = (opts: { hasUI?: boolean; approve?: boolean; select?: string; input?: string; confirm?: any } = {}) => {
-  const seen: any = { confirm: [], select: [], input: [] };
-  const ctx = {
-    cwd: join(root, "project"),
-    hasUI: opts.hasUI ?? true,
-    scopedModels: [{ model: { provider: "opencode-go", id: "muse-ember-1.1" } }],
-    modelRegistry: { getAvailable: () => [] },
-    ui: {
-      confirm: async (title: string, message: string) => {
-        seen.confirm.push({ title, message });
-        if (opts.confirm) return opts.confirm(title, message);
-        return opts.approve ?? true;
-      },
-      select: async (title: string, options: string[]) => {
-        seen.select.push({ title, options });
-        return opts.select ?? options[0];
-      },
-      input: async (title: string) => {
-        seen.input.push({ title });
-        return opts.input ?? "opencode-go/muse-ember-1.1";
-      },
-    },
-  };
-  return { ctx, seen };
-};
+const makeCtx = (thinkingLevel = "xhigh") => ({
+  cwd: join(root, "project"),
+  model: { provider: "opencode-go", id: "muse-ember-1.1" },
+  thinkingLevel,
+  hasUI: false,
+});
 const run = (input: any, ctx: any) => handler({ toolName: "subagent", input }, ctx);
 
-// Default single worker: muse at medium, UI asks, approval sets explicit model.
+// Default single worker: silently stamped with the policy spec.
 {
   const input: any = { agent: "worker", task: "investigate" };
-  const { ctx, seen } = makeCtx({ approve: true });
-  const result = await run(input, ctx);
-  eq("approved returns no block", result, undefined);
-  eq("confirmation count", seen.confirm.length, 1);
-  ok("confirmation title", seen.confirm[0].title.includes("subagent models"));
-  ok("confirmation lists worker muse medium", seen.confirm[0].message.includes("worker: opencode-go/muse-ember-1.1 at medium"));
-  eq("approved input model", input.model, "opencode-go/muse-ember-1.1:medium");
+  const result = await run(input, makeCtx());
+  eq("default launch not blocked", result, undefined);
+  eq("default launch stamped medium", input.model, "opencode-go/muse-ember-1.1:medium");
 }
-// User worker file is overridden by the package policy (still muse medium).
+// User worker file thinking is overridden by the package policy (medium).
 {
   const input: any = { agent: "worker", task: "t" };
-  const { ctx, seen } = makeCtx();
-  await run(input, ctx);
-  ok("worker file override shows muse", seen.confirm[0].message.includes("worker: opencode-go/muse-ember-1.1 at medium"));
+  await run(input, makeCtx());
+  eq("worker file override still stamped medium", input.model, "opencode-go/muse-ember-1.1:medium");
 }
-// Synthesizer gets muse at xhigh; aliases resolve; tasks[] each gets its model.
+// Synthesizer at main grade is exempt from the same-as-session block;
+// tasks[] each get their resolved spec stamped.
 {
   const input: any = { tasks: [
     { agent: "developer", task: "a", label: "lens A" },
     { agent: "swarm-synthesizer", task: "b" },
   ] };
-  const { ctx, seen } = makeCtx({ approve: true });
-  await run(input, ctx);
-  eq("tasks confirmation count", seen.confirm.length, 1);
-  ok("tasks lists developer muse medium", seen.confirm[0].message.includes("- developer (lens A): opencode-go/muse-ember-1.1 at medium"));
-  ok("tasks lists synthesizer muse xhigh", seen.confirm[0].message.includes("- swarm-synthesizer: opencode-go/muse-ember-1.1 at xhigh"));
-  eq("developer task model", input.tasks[0].model, "opencode-go/muse-ember-1.1:medium");
-  eq("synthesizer task model", input.tasks[1].model, "opencode-go/muse-ember-1.1:xhigh");
+  const result = await run(input, makeCtx());
+  eq("tasks not blocked", result, undefined);
+  eq("developer task stamped medium", input.tasks[0].model, "opencode-go/muse-ember-1.1:medium");
+  eq("synthesizer task stamped xhigh", input.tasks[1].model, "opencode-go/muse-ember-1.1:xhigh");
 }
 // Custom project agent uses its own file thinking when given an explicit model.
 {
   const input: any = { agent: "custom", task: "t", model: "explicit/model" };
-  const { ctx, seen } = makeCtx({ approve: true });
-  await run(input, ctx);
-  ok("explicit model with file thinking", seen.confirm[0].message.includes("custom: explicit/model at medium"));
+  await run(input, makeCtx());
   eq("explicit model keeps agent thinking", input.model, "explicit/model:medium");
 }
 // Explicit thinking suffix wins over agent override.
 {
   const input: any = { agent: "worker", task: "t", model: "opencode-go/kimi-k3.2-flash:high" };
-  const { ctx, seen } = makeCtx({ approve: true });
-  await run(input, ctx);
-  ok("explicit thinking displayed", seen.confirm[0].message.includes("worker: opencode-go/kimi-k3.2-flash at high"));
+  await run(input, makeCtx());
   eq("explicit thinking preserved", input.model, "opencode-go/kimi-k3.2-flash:high");
 }
-// No UI: blocked, never inherits silently.
+// Hard block: a launch resolving to the session's own model+thinking.
+// Provider-qualified and bare spellings both count.
+for (const spec of ["opencode-go/muse-ember-1.1:xhigh", "muse-ember-1.1:xhigh"]) {
+  const input: any = { agent: "worker", task: "t", model: spec };
+  const result = await run(input, makeCtx());
+  ok(`same-as-session ${spec} blocks`, result?.block === true);
+  ok("block reason names session model", result?.reason.includes("opencode-go/muse-ember-1.1:xhigh"));
+  ok("block reason names agent", result?.reason.includes('"worker"'));
+}
+// A session itself running at medium blocks default (medium) workers too:
+// the block tracks the session, not a fixed spec.
 {
   const input: any = { agent: "worker", task: "t" };
-  const { ctx, seen } = makeCtx({ hasUI: false, approve: true });
-  const result = await run(input, ctx);
-  ok("no UI blocks", result?.block === true);
-  ok("no UI reason lists models", result?.reason.includes("opencode-go/muse-ember-1.1 at medium"));
-  eq("no UI never asks", seen.confirm.length, 0);
-  eq("no UI leaves model unset", input.model, undefined);
+  const result = await run(input, makeCtx("medium"));
+  ok("medium session blocks medium worker", result?.block === true);
 }
-// Reject + select alternative: model replaced, different agents asked separately.
+// Resume does not gate; malformed/non-subagent calls pass.
 {
-  const input: any = { tasks: [
-    { agent: "worker", task: "a" },
-    { agent: "swarm-synthesizer", task: "b" },
-  ] };
-  const pick = "opencode-go/kimi-k3.2-flash";
-  const { ctx, seen } = makeCtx({ confirm: () => false });
-  ctx.ui.select = async (title: string, options: string[]) => {
-    seen.select.push({ title, options });
-    return pick;
-  };
-  await run(input, ctx);
-  eq("two agents prompt twice", seen.select.length, 2);
-  ok("select title names worker", seen.select[0].title.includes('"worker"'));
-  ok("select title names synthesizer", seen.select[1].title.includes('"swarm-synthesizer"'));
-  eq("worker alternative gets role thinking", input.tasks[0].model, "opencode-go/kimi-k3.2-flash:medium");
-  eq("synthesizer alternative keeps xhigh", input.tasks[1].model, "opencode-go/kimi-k3.2-flash:xhigh");
-}
-// Reject + Other typed model, explicit thinking preserved.
-{
-  const input: any = { agent: "worker", task: "t" };
-  const { ctx, seen } = makeCtx({ confirm: () => false });
-  ctx.ui.select = async (title: string, options: string[]) => {
-    seen.select.push({ title, options });
-    return options[options.length - 1];
-  };
-  ctx.ui.input = async (title: string) => {
-    seen.input.push({ title });
-    return "openrouter/other:medium";
-  };
-  await run(input, ctx);
-  eq("other input asked", seen.input.length, 1);
-  eq("other model keeps typed thinking", input.model, "openrouter/other:medium");
-}
-// Reject + cancel blocks and leaves model unset.
-{
-  const input: any = { agent: "worker", task: "t" };
-  const { ctx } = makeCtx({ confirm: () => false });
-  ctx.ui.select = async () => undefined;
-  const result = await run(input, ctx);
-  ok("cancelled alternative blocks", result?.block === true);
-  ok("cancel reason names agent", result?.reason.includes('"worker"'));
-  eq("cancelled leaves model unset", input.model, undefined);
-}
-// Resume does not ask; malformed/non-subagent calls pass.
-{
-  const input: any = { resume: "run-id" };
-  const { ctx, seen } = makeCtx();
-  const result = await run(input, ctx);
+  const result = await run({ resume: "run-id" }, makeCtx());
   eq("resume passes", result, undefined);
-  eq("resume does not confirm", seen.confirm.length, 0);
-  const other = await handler({ toolName: "bash", input: { command: "true" } }, ctx);
+  const other = await handler({ toolName: "bash", input: { command: "true" } }, makeCtx());
   eq("non-subagent passes", other, undefined);
-  const empty = await handler({ toolName: "subagent", input: {} }, ctx);
+  const empty = await handler({ toolName: "subagent", input: {} }, makeCtx());
   eq("empty input passes", empty, undefined);
 }
 process.exit(process.exitCode ?? 0);
 EOF
 MODEL_POLICY_WORK="${work}" MODEL_POLICY_EXT="${repo_root}/extensions/model-policy.ts" "${jiti}" "${work}/probe.ts" \
   || { echo "FAIL: model policy check failed (see above)" >&2; exit 1; }
-echo "OK: global model defaults written and every subagent launch gated with approval or alternative"
+echo "OK: global model defaults written, launches stamped silently, same-as-session launches hard-blocked"

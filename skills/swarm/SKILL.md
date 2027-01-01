@@ -16,16 +16,16 @@ synthesizer (`opencode-go/muse-ember-1.1:xhigh`), and the same model at
 medium thinking for every subagent/worker
 (`opencode-go/muse-ember-1.1:medium`), because on the $10 Go plan that
 setting buys the most worker tasks per token spent. It carries explicit
-limits of 250,000 context tokens and 20,000 output tokens. Before each launch, the
-subagent model gate shows the exact model and thinking for every agent or
-task and asks the user for YES; if the user rejects it, the gate asks
-which model each agent should use instead. Set the approved model
-explicitly on every launch (`model` on the task) and never omit it:
-omitting it would make the child inherit the agent definition or the
-session model. If this installation does not have the `model-policy`
-extension, read `subagents.defaultModel` and `subagents.synthesizerModel`
-from the global settings and still get explicit user approval before
-launching.
+limits of 250,000 context tokens and 20,000 output tokens. The
+`model-policy` gate stamps the resolved model and thinking on every launch
+without asking anyone, and hard-blocks any launch (except the
+synthesizer, staffed at main grade) that resolves to the session's own
+model and thinking level. Still set the model explicitly on every launch
+(`model` on the task) and never omit it: omitting it would make the child
+inherit the agent definition or the session model. If this installation
+does not have the `model-policy` extension, read `subagents.defaultModel`
+and `subagents.synthesizerModel` from the global settings and use those
+specs explicitly.
 
 **Swarm agents: bootstrap once per machine.** Workers are `pi-lean-sub`
 agents. Its built-in agents run without extensions — no permission gate

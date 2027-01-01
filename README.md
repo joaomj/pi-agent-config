@@ -51,10 +51,9 @@ My rules, prompt templates, skills, and extensions for the
 - **Models you approve.** The package writes its model policy to your global
   Pi settings: Muse Ember 1.1 at xhigh as the main and synthesizer model
   and at medium for every subagent, with 250k context and 20k output
-  limits. Before any subagent launch, a gate lists the
-  exact model and thinking for every agent or task and asks for your yes;
-  if you decline, it asks which model each agent should use instead. See
-  [Model policy](docs/extensions.md#model-policy).
+  limits. Launches are stamped with their policy model without asking, and
+  any launch that would run the session's own model is blocked outright.
+  See [Model policy](docs/extensions.md#model-policy).
 - **Permission checks.** The bundled
   [`@gotgenes/pi-permission-system`](https://www.npmjs.com/package/@gotgenes/pi-permission-system)
   gate allows by default, so
@@ -99,9 +98,8 @@ My rules, prompt templates, skills, and extensions for the
   synthesis) keeps findings attached to the right lens. Models come from
   the package's global policy: Muse Ember 1.1 at xhigh for you, the
   parent and the synthesizer, and the same model at medium for workers.
-  Before every subagent launch, a gate lists the exact models
-  and thinking and asks for your yes; if you decline, it asks which
-  model each agent should use instead. Workers run in the background:
+  Launches carry their policy model explicitly and never inherit your
+  session model; one that would is blocked. Workers run in the background:
   launches return at once and a completion wake resumes the session, so
   the main conversation stays responsive. It uses
   [`pi-lean-sub`](https://www.npmjs.com/package/pi-lean-sub), which this
