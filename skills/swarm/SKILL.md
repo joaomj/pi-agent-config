@@ -1,46 +1,30 @@
 ---
-description: Fan a hard problem out to parallel workers with deliberately different starting points, then synthesize their findings and test what would settle them (models asked once, saved locally)
-argument-hint: "<hard problem> [workers=N]"
+name: swarm
+description: Fan a hard problem out to parallel worker subagents with deliberately different starting points, then synthesize their findings and test what would settle them. Use whenever the user asks for subagents, async agents, parallel agents, helpers, or a swarm.
 ---
 
-Run a swarm on this problem: $ARGUMENTS
+Run a swarm on the problem in the user's request (or, when invoked as
+`/skill:swarm <problem>`, the appended problem text).
 
 Parse an optional `workers=N` (default 8, max 24). The rest is the problem.
 
-**Models: ask once, remember locally.** This prompt hardcodes no model —
-model sets differ per machine and per user. Resolve two roles before
-launching anything:
-
-- Candidates are the user's scoped models: `enabledModels` in the Pi
-  user settings (`settings.json` in the agent dir — `~/.pi/agent`, or
-  `$PI_CODING_AGENT_DIR` when set), plus the `defaultProvider`/
-  `defaultModel` pair when not already listed. Extract only those keys
-  (`jq '{enabledModels, defaultProvider, defaultModel}' settings.json`
-  or the equivalent `python3 -c` read of those fields) — never dump the
-  whole settings file into context.
-- Saved choices live in `swarm.json` in the same agent dir (never in the
-  project repo): `{"worker": "<provider/model>", "synthesizer": "<provider/model>"}`.
-  When both saved values are still in the candidate list, use them without
-  asking. When the file is missing, malformed, or names a model no longer
-  scoped, ask the user before launching — with the `ask_user` tool when
-  available, else numbered questions in chat that one reply can answer.
-  The asking shape is:
-  1. Worker model (runs many times in parallel, so usually the cheapest or
-     fastest scoped model). 2. Synthesizer model (runs once, reads every
-     finding, so usually the strongest scoped model, often the session
-     model). Offer the candidate list as the options; the user may instead
-     name any other `provider/model` they have signed in to.
-- When there is no scoped list, ask the user to name both models as
-  `provider/model` (they can copy them from the `/model` picker).
-- Save the validated choices to `swarm.json` for the next run. To change
-  them later, the user edits or deletes that file. Never fall back to a
-  hardcoded model, and never silently inherit this session's model for
-  the workers.
-
-Set the model on every launch (`model` on the task): omitting it makes
-the child inherit the agent definition's model or this session's model
-and thinking level, which is never what a worker or the synthesizer
-wants.
+**Models come from the package's global policy.** The package's
+`model-policy` extension writes the defaults to the global Pi files
+(`settings.json` and `models.json`) and applies them to every session:
+Kimi K3.2 Flash at high thinking for the main/parent model and the
+synthesizer (`opencode-go/kimi-k3.2-flash:high`), and DeepSeek V4.1 Flash
+1214 at low thinking for every subagent/worker
+(`opencode-go/deepseek-v4.1-flash:low`). Both carry explicit limits of
+250,000 context tokens and 20,000 output tokens. Before each launch, the
+subagent model gate shows the exact model and thinking for every agent or
+task and asks the user for YES; if the user rejects it, the gate asks
+which model each agent should use instead. Set the approved model
+explicitly on every launch (`model` on the task) and never omit it:
+omitting it would make the child inherit the agent definition or the
+session model. If this installation does not have the `model-policy`
+extension, read `subagents.defaultModel` and `subagents.synthesizerModel`
+from the global settings and still get explicit user approval before
+launching.
 
 **Swarm agents: bootstrap once per machine.** Workers are `pi-lean-sub`
 agents. Its built-in agents run without extensions — no permission gate
@@ -321,6 +305,7 @@ Give the user the synthesizer's verdict first, plainly: what it means,
 what remains unknown, what to try next — revised by the test above when
 one ran, with its outcome. Then one line per worker (lens,
 file path, failed or not; note any quarantined drafts), plus the worker
-and synthesizer models used
-and where they are saved (`swarm.json` in the agent dir), so the user
-knows how to change them. Do not re-run or extend the swarm unless asked.
+and synthesizer models used and where they are configured: the global
+`settings.json` keys `subagents.defaultModel` and
+`subagents.synthesizerModel` (the package writes them at startup). Do not
+re-run or extend the swarm unless asked.

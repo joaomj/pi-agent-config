@@ -48,6 +48,13 @@ My rules, prompt templates, skills, and extensions for the
   contract from the file the ticket skill writes in the worktree's Git
   directory and keeps a build working until its done check passes, within a
   25-minute budget, and stops repeated failures. See [The pstack workflow](docs/pstack.md).
+- **Models you approve.** The package writes its model policy to your global
+  Pi settings: Kimi K3.2 Flash at high as the main and synthesizer model,
+  DeepSeek V4.1 Flash 1214 at low for every subagent, and 250k context and
+  20k output limits for both. Before any subagent launch, a gate lists the
+  exact model and thinking for every agent or task and asks for your yes;
+  if you decline, it asks which model each agent should use instead. See
+  [Model policy](docs/extensions.md#model-policy).
 - **Permission checks.** The bundled
   [`@gotgenes/pi-permission-system`](https://www.npmjs.com/package/@gotgenes/pi-permission-system)
   gate allows by default, so
@@ -79,27 +86,34 @@ My rules, prompt templates, skills, and extensions for the
   when you ask for one. The [`/address-review`](prompts/address-review.md)
   prompt takes a review comment URL, fixes its findings on the PR branch,
   commits and pushes, and posts a comment answering any questions the review
-  asked. The [`/swarm`](prompts/swarm.md) prompt fans a hard problem out to
-  parallel workers seeded with deliberately different vocabularies,
-  communities, and source types (so they do not all return the same top
-  search hits), checks that the opposite answer could have turned up,
-  synthesizes their findings in one strong pass, and runs the one
-  smallest test that would settle the strongest disagreement. Workers
+  asked. The [`swarm`](skills/swarm/SKILL.md) skill runs whenever you ask for
+  subagents, async agents, parallel agents, helpers, or a swarm. It fans a
+  hard problem out to parallel workers seeded with deliberately different
+  vocabularies, communities, and source types (so they do not all return
+  the same top search hits), checks that the opposite answer could have
+  turned up, synthesizes their findings in one strong pass, and runs the
+  one smallest test that would settle the strongest disagreement. Workers
   are plain subagent calls that fetch the web with `curl` from `bash`,
   proven by a one-worker preflight probe before fan-out; a verified
   per-lens file manifest (failed drafts quarantined, never globbed into
-  synthesis) keeps findings attached to the right lens. It hardcodes no
-  models: on first use it asks which of the user's scoped models should
-  work and synthesize, and saves the choices in a local `swarm.json`
-  (one per machine, easy to edit or delete). Workers run in the
-  background: launches return at once and a completion wake resumes the
-  session, so the main conversation stays responsive. It uses
+  synthesis) keeps findings attached to the right lens. Models come from
+  the package's global policy: Kimi K3.2 Flash at high for you, the
+  parent and the synthesizer, and DeepSeek V4.1 Flash 1214 at low for
+  workers. Before every subagent launch, a gate lists the exact models
+  and thinking and asks for your yes; if you decline, it asks which
+  model each agent should use instead. Workers run in the background:
+  launches return at once and a completion wake resumes the session, so
+  the main conversation stays responsive. It uses
   [`pi-lean-sub`](https://www.npmjs.com/package/pi-lean-sub), which this
   package bundles, as [Extensions in use](docs/extensions.md#subagents)
-  describes. A swarm runs only when you type `/swarm`.
+  describes.
 
-The package does not change your providers, models, or MCP servers. It does
-write your permission policy: the [shipped rules](permissions/pi-permission-system.json)
+The package does not add providers, credentials, or MCP servers. It writes
+your model policy into the global settings and models files: Kimi K3.2
+Flash at high as the main and synthesizer model, DeepSeek V4.1 Flash 1214
+at low as the subagent default, and explicit 250k context and 20k output
+limits for both. See [Model policy](docs/extensions.md#model-policy). It also
+writes your permission policy: the [shipped rules](permissions/pi-permission-system.json)
 plus your own, which it keeps in `config.local.json`. See
 [Permission checks](docs/extensions.md#permission-checks).
 

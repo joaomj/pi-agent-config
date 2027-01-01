@@ -1,5 +1,5 @@
 /**
- * Blocks `/swarm` launches that would escape Pi's project-trust decision.
+ * Blocks swarm skill launches that would escape Pi's project-trust decision.
  *
  * `pi-lean-sub` creates child sessions without the parent's trust state:
  * it discovers agents from `<cwd>/.pi/agents` after the user-level agent
@@ -100,7 +100,7 @@ export default function (pi: ExtensionAPI) {
             block: true,
             reason:
               `${override} would override your user-level ${name} agent in the child session. ` +
-              "Launch /swarm from a checkout without project swarm agents, or remove that file.",
+              "Launch the swarm skill from a checkout without project swarm agents, or remove that file.",
           };
         }
       }
@@ -112,7 +112,7 @@ export default function (pi: ExtensionAPI) {
         if (!root) {
           return {
             block: true,
-            reason: `Cannot verify the git repository root for worktree launch in ${launch.dir}. Launch /swarm without worktree:true from the trusted project.`,
+            reason: `Cannot verify the git repository root for worktree launch in ${launch.dir}. Launch the swarm skill without worktree:true from the trusted project.`,
           };
         }
         projectDir = root;
@@ -125,7 +125,7 @@ export default function (pi: ExtensionAPI) {
           block: true,
           reason:
             `${extensions} would load in the swarm child without a trust check for ${projectDir}. ` +
-            "Trust that project in Pi first, or launch /swarm without redirecting the child there.",
+            "Trust that project in Pi first, or launch the swarm skill without redirecting the child there.",
         };
       }
       const settings = join(projectDir, ".pi", "settings.json");
@@ -134,7 +134,7 @@ export default function (pi: ExtensionAPI) {
           block: true,
           reason:
             `${settings} is project configuration for ${projectDir}, whose trust state this guard cannot verify ` +
-            "(the parent session's trust covers only its own project). Launch /swarm from the trusted project instead.",
+            "(the parent session's trust covers only its own project). Launch the swarm skill from the trusted project instead.",
         };
       }
     }

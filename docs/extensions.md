@@ -225,11 +225,31 @@ and `/plan exit` leaves it for
 the rest of the session. Launching with `PI_PLAN_MODE=0 pi` opts a
 session out before it starts.
 
+### Model policy
+
+[`model-policy`](../extensions/model-policy.ts) writes this package's model
+defaults into Pi's global `settings.json` and `models.json` at every start:
+Kimi K3.2 Flash at high thinking for the main/parent model and the
+synthesizer (`opencode-go/kimi-k3.2-flash:high`), DeepSeek V4.1 Flash 1214
+at low thinking for subagents (`opencode-go/deepseek-v4.1-flash:low`), and
+explicit limits of 250,000 context tokens and 20,000 output tokens for both.
+It also fills `subagents.defaultModel`, `subagents.synthesizerModel`, and
+`subagents.agentOverrides` in `settings.json`, so every session and every
+lean-sub agent gets the same defaults without a project override.
+
+Before any `subagent` launch executes, the extension lists the resolved model
+and thinking for every agent or task and asks the user for YES. If the user
+declines, it asks which model each distinct agent should use instead (from
+the user's scoped models, or a typed `provider/model[:thinking]`), then sets
+that model explicitly on the launch. Without a UI, the launch is blocked
+rather than silently inheriting the session model. Resuming an existing run
+keeps its approved model and does not ask again.
+
 ### Subagents
 
 [`pi-lean-sub`](https://www.npmjs.com/package/pi-lean-sub) 1.0.3 is
 bundled in this package and provides the `subagent` and
-`subagent_manage` tools the [`/swarm`](../prompts/swarm.md) prompt uses.
+`subagent_manage` tools the [`swarm`](../skills/swarm/SKILL.md) skill uses.
 Do not install it — or any other package registering a `subagent` tool
 (for example `@pi-plugins/subagent` or `pi-subagents`) — separately:
 two copies register the same tool and Pi then does not start. Runs are
@@ -237,17 +257,14 @@ async by default: a launch returns at once, the session stays free,
 and a completion wake starts a later turn with the result. Children
 are fresh in-process sessions with no conversation history and no
 `subagent` tool of their own. Installing it only loads the tools.
-Nothing spawns until you ask, and `/swarm` is the only prompt here
-that asks.
+Nothing spawns until you ask; the `swarm` skill runs when you ask for
+subagents, async agents, parallel agents, helpers, or a swarm.
 
-The prompt decides no model itself: on first use it offers the user's
-scoped models (the `enabledModels` of their Pi installation) as the
-choices for workers and synthesizer, asks the user to pick, and saves
-the picks in `swarm.json` in the agent dir. Each machine keeps its own
-file, outside this package, so different model sets per computer need
-no package change — edit or delete the file to change the picks.
+Models come from the global [model policy](#model-policy), and the
+subagent gate asks for approval of the exact models before every launch;
+nothing inherits the session model silently.
 
-`/swarm` also bootstraps two custom agents (`swarm-worker` and
+The `swarm` skill also bootstraps two custom agents (`swarm-worker` and
 `swarm-synthesizer`) in the agent dir on first use. Their `tools` lists
 name the `fffind` extension tool, which is what makes lean-sub load
 extensions — including this package's permission gate — inside child

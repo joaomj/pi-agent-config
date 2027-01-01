@@ -45,6 +45,7 @@
       "extensions/permission-policy.ts",
       "node_modules/@gotgenes/pi-permission-system/src/index.ts",
       "extensions/subagent-trust-guard.ts",
+      "extensions/model-policy.ts",
       "extensions/proton-pass-placeholders.ts",
       "extensions/foreground-limit.ts",
       "extensions/git-no-editor.ts",

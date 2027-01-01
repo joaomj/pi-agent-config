@@ -1,7 +1,7 @@
 name: CI
 
 # Cheap deterministic checks only: lint, typecheck, package extension paths,
-# the permission-policy and swarm trust-guard checks, and eval seed sanity
+# the permission-policy, swarm trust-guard, and model-policy checks, and eval seed sanity
 # (no model calls).
 # scripts/check-package.sh runs at release time via scripts/release.sh; the
 # other scripts/check-*.sh stay manual.
@@ -53,6 +53,8 @@ jobs:
         run: python3 skills/tooling/improve-me/scripts/test_mine_sessions.py
       - name: Swarm subagent trust guard checks
         run: scripts/check-subagent-trust-guard.sh
+      - name: Model policy and subagent approval checks
+        run: scripts/check-model-policy.sh
       - name: Worktree cleanup checks
         run: scripts/check-worktree-cleanup.sh
       - name: Eval tasks fail on their seeds

@@ -12,6 +12,9 @@ conventions > this file > skills.
 3. **Subtract before you add.** Make the smallest change that solves the
    problem, and remove dead code first. Add no abstraction for a hypothetical
    need and no backward compatibility unless asked.
+3a. **Parallel agents mean a swarm.** When the user asks for subagents, async
+   agents, parallel agents, helpers, or a swarm, follow the `swarm` skill
+   instead of launching ad-hoc `subagent` calls.
 4. **Validate at boundaries.** Check data where it enters the system (CLI,
    config, network, external APIs), then trust internal types. Never swallow
    an unexpected error or turn it into empty data or success.
