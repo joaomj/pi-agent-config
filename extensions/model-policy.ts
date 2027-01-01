@@ -24,6 +24,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 export const MODEL_POLICY = {
   provider: "opencode-go",
+  // Ceiling on simultaneous subagent children (lean-sub reads the env var
+  // per launch). A ceiling, not a target: fan-out size still follows the
+  // task. A user-set env var always wins.
+  maxConcurrency: 8,
   main: { model: "muse-ember-1.1", thinking: "xhigh" },
   subagent: { model: "muse-ember-1.1", thinking: "medium" },
   synthesizer: { model: "muse-ember-1.1", thinking: "xhigh" },
@@ -336,6 +340,7 @@ function sameSpec(a: string, b: string): boolean {
 }
 
 export default function (pi: ExtensionAPI) {
+  process.env.PI_LEAN_SUBAGENTS_MAX_CONCURRENCY ??= String(MODEL_POLICY.maxConcurrency);
   applyModelPolicy();
 
   pi.on("tool_call", async (event, ctx) => {

@@ -46,7 +46,8 @@ conventions > this file > skills.
    gain nothing from waiting in line. Stay sequential only when a later
    step needs an earlier result, when parts would edit the same files
    without separate worktrees, or when the whole task is one quick
-   lookup. The main session owns decomposition, synthesis, and
+   lookup. Parallel editing slices each get their own worktree; read-only
+   slices share the cwd freely. The main session owns decomposition, synthesis, and
    verification; workers own the parallel slices. The `/swarm` prompt
    remains the ceremony for hard open-ended problems; ordinary
    parallelizable work does not need it.

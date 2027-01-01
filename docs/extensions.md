@@ -277,10 +277,12 @@ is refused when a project `.pi/agents/swarm-*.md` would shadow the
 user-level agent, or when the project is untrusted and carries
 `.pi/extensions/` (lean-sub children do not inherit the parent's trust
 decision; the guard in [`subagent-trust-guard.ts`](../extensions/subagent-trust-guard.ts)
-blocks the launch in the parent instead). At most 4
-children run at once by default (`PI_LEAN_SUBAGENTS_MAX_CONCURRENCY`
-raises it); further swarm workers queue inside the extension and the
-group completion wake still arrives once, when all have finished.
+blocks the launch in the parent instead). At most 8
+children run at once (the package sets that ceiling by default when
+`PI_LEAN_SUBAGENTS_MAX_CONCURRENCY` is unset; a user-set value wins);
+further workers queue inside the extension and the group completion
+wake still arrives once, when all have finished. The ceiling is not a
+target fan-out size.
 
 
 ## Evaluated and not installed

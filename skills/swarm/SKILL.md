@@ -185,18 +185,27 @@ full retry round.
 Launch all workers in ONE async call: `subagent` with a `tasks` array,
 one entry per worker (`agent: "swarm-worker"`, `model: "<worker
 model>"`, a short `label` naming its lens, `task` = the brief below).
-Leave `async` unset (default true). At most 4 run at once by default
-(rest queue inside the extension; the group wake still arrives once,
-when every task has finished) — that is expected, not a failure. The
-launch result may warn that parallel tasks share a cwd; with disjoint
-findings files per lens that warning is expected — ignore it, but
-never give two workers the same output file.
+Leave `async` unset (default true). Never split the fan-out into
+sequential batches — every independent lens goes in the first call;
+anything beyond the concurrency ceiling queues inside the extension
+and the group wake still arrives once, when every task has finished.
+That ceiling is 8 by default (the package sets it when the user has
+not set `PI_LEAN_SUBAGENTS_MAX_CONCURRENCY`): a ceiling, not a target —
+size the fan-out to the number of independent lenses the task actually
+has. The launch result may warn that parallel tasks share a cwd; with
+disjoint findings files per lens that warning is expected — ignore it,
+but never give two workers the same output file. Swarm workers are
+read-only; parallel work that edits code gives each editing worker its
+own worktree instead (`worktree: true` per task, or the ticket flow),
+never several writers in one shared cwd.
 
 Give every worker this brief:
 
 - You are one lens of a swarm on: <problem>. Your lens: <lens>.
 - Read-only: no edits, no commits, no installs, except your one findings
-  file.
+  file. Never stop to ask the user or a permission prompt anything: if a
+  decision or a blocked command stops you, note the blocker in your
+  findings and finish the rest.
 - Use only `read`, file search, `write` (for your findings file), and
   `bash`. Do NOT call `web_search`, `fetch_content`,
   `get_search_content`, `source_check`, codemode, or Exa/MCP search

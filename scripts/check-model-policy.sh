@@ -110,6 +110,16 @@ try {
   eq("invalid settings left intact", readFileSync(badPath, "utf8"), "{bad");
 }
 
+// Concurrency ceiling: set to the policy value only when unset.
+{
+  delete process.env.PI_LEAN_SUBAGENTS_MAX_CONCURRENCY;
+  policy({ on() {} } as never);
+  eq("concurrency env defaulted", process.env.PI_LEAN_SUBAGENTS_MAX_CONCURRENCY, "8");
+  process.env.PI_LEAN_SUBAGENTS_MAX_CONCURRENCY = "3";
+  policy({ on() {} } as never);
+  eq("user-set concurrency env respected", process.env.PI_LEAN_SUBAGENTS_MAX_CONCURRENCY, "3");
+  delete process.env.PI_LEAN_SUBAGENTS_MAX_CONCURRENCY;
+}
 // Handler registration. The fake session runs muse-ember at xhigh and has
 // no UI at all: launches must never need one.
 let handler: any;
